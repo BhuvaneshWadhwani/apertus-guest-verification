@@ -1,0 +1,119 @@
+/* Grand Apertus: shared design tokens for the Front Desk and the Night Concierge.
+   Colours are assigned by material and use: dark for the space (walls, signs), light for
+   what people read and type (paper). Fonts are self-hosted (see fonts/README.md). */
+
+@font-face { font-family: "Bodoni Moda"; src: url("/static/fonts/bodoni-moda-latin.woff2") format("woff2");
+             font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url("/static/fonts/dm-sans-latin.woff2") format("woff2");
+             font-weight: 100 1000; font-display: swap; }
+
+:root {
+  /* palette */
+  --cherry-wall: #582C3B;   /* large wall surfaces */
+  --wine-recess: #4B2634;   /* wallpaper stripes, recesses, wall edges */
+  --aubergine:   #322337;   /* signs, the concierge window header, primary buttons */
+  --ivory:       #F5E8CF;   /* registration cards, the chat, anything read or typed */
+  --ink-brown:   #30252B;   /* text on paper */
+  --brass:       #BE995C;   /* eyelets, poster frame, sign rules, small hardware */
+  --carmine:     #952F43;   /* the selected key tag, rare emphasis, check-out outline */
+  --rose:        #CB9299;   /* the hotel's facade, a few ornaments */
+  --dusk:        #6D8296;   /* only the poster's sky and mountains */
+
+  /* semantic roles */
+  --wall: var(--cherry-wall);
+  --wall-recess: var(--wine-recess);
+  --sign: var(--aubergine);
+  --sign-text: var(--ivory);
+  --paper: var(--ivory);
+  --paper-bright: #FCF6EA;            /* message bubbles, inputs on paper */
+  --paper-deep: #EADBBE;              /* the input deck under the chat */
+  --text: var(--ink-brown);
+  --text-muted: #65545B;              /* secondary text on paper (AA on ivory) */
+  --text-on-wall: var(--ivory);
+  --text-on-wall-muted: #E2CDB0;      /* secondary text on the wall (AA) */
+  --trim: var(--brass);
+  --accent: var(--carmine);
+  --rule-on-paper: rgba(48, 37, 43, .22);
+  --ok: #2F6446;
+  --danger: var(--carmine);
+  --focus: #F2CF7A;                   /* focus ring on dark surfaces */
+  --focus-on-paper: var(--aubergine); /* focus ring on paper */
+
+  /* type */
+  --font-display: "Bodoni Moda", "Didot", "Bodoni 72", "Palatino Linotype", Georgia, serif;
+  --font-ui: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* motion */
+  --press: 150ms;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* the HTML attribute must win over component display rules */
+
+/* the wall: cherry with stripes you notice on second look */
+.wall {
+  background-color: var(--wall);
+  background-image: repeating-linear-gradient(90deg, transparent 0 30px, rgba(75, 38, 52, .55) 30px 32px);
+  color: var(--text-on-wall);
+}
+
+/* short labels only: small caps with tracking */
+.tag-label { font: 600 .72rem/1.2 var(--font-ui); letter-spacing: .18em; text-transform: uppercase; }
+
+/* The corner note: a torn strip of hotel stationery, tucked behind the bottom-left edge of the frame.
+   One <a>, so a single tap navigates on touch screens. The secret line opens on hover (fine pointers
+   only) and on keyboard focus. Pages decide where it sits: fixed in the corner (.secret-note.is-fixed)
+   when there is room, otherwise in the natural flow at the bottom of the page. */
+@property --fold { syntax: "<length>"; inherits: true; initial-value: 14px; }
+.secret-note {
+  --note-paper: #EFE0C2;
+  --note-ink: var(--aubergine);
+  --fold: 14px;
+  display: inline-block; position: relative; z-index: 40; isolation: isolate;
+  width: 14.5rem; padding: .75rem 1.15rem .75rem 1.6rem;
+  color: var(--note-ink); text-decoration: none;
+  filter: drop-shadow(0 3px 2px rgba(20, 8, 14, .4)) drop-shadow(0 0 .6px rgba(20, 8, 14, .45));
+  transform: rotate(-4deg); transform-origin: 0 100%;
+  transition: transform 210ms ease-out, --fold 210ms ease-out;
+}
+.secret-note::before {  /* the paper: torn top edge, the folded corner cut out top-right */
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background:
+    radial-gradient(circle at 18% 30%, rgba(150, 110, 60, .08), transparent 40%),
+    radial-gradient(circle at 80% 70%, rgba(150, 110, 60, .07), transparent 45%),
+    var(--note-paper);
+  clip-path: polygon(0 5px, 6% 2px, 12% 4px, 19% 1px, 27% 3px, 35% 0, 43% 3px, 51% 1px, 59% 4px, 67% 1px, 75% 3px,
+                     calc(100% - var(--fold)) 1px, 100% var(--fold), 100% 100%, 0 100%);
+}
+.secret-note::after {  /* the flap of the folded corner */
+  content: ""; position: absolute; top: 1px; right: 0; width: var(--fold); height: var(--fold);
+  background: linear-gradient(225deg, transparent 50%, #D6C199 50%, #E4D1AC);
+}
+.secret-note .note-body { display: grid; grid-template-rows: auto 0fr; transition: grid-template-rows 210ms ease-out; }
+.secret-note .note-label { font: 600 1rem/1.25 var(--font-display); letter-spacing: .02em; white-space: nowrap; }
+.secret-note .note-label span { font-family: var(--font-ui); font-weight: 500; font-size: .85em; }
+.secret-note .note-secret {
+  min-height: 0; overflow: hidden; opacity: 0; transition: opacity 210ms ease-out;
+  font: italic 400 .86rem/1.35 var(--font-display);
+}
+.secret-note .note-secret > span { display: block; padding-top: .3rem; }
+.secret-note:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+/* revealed: on keyboard focus everywhere, on hover only where there is a real pointer */
+.secret-note:focus-visible { --fold: 22px; transform: translate(10px, -4px) rotate(-2deg); }
+.secret-note:focus-visible .note-body { grid-template-rows: auto 1fr; }
+.secret-note:focus-visible .note-secret { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .secret-note:hover { --fold: 22px; transform: translate(10px, -4px) rotate(-2deg); }
+  .secret-note:hover .note-body { grid-template-rows: auto 1fr; }
+  .secret-note:hover .note-secret { opacity: 1; }
+}
+/* fixed in the corner, tucked 12px behind the left edge; the padding keeps the label clear of it */
+.secret-note.is-fixed { position: fixed; left: -12px; bottom: 26px; padding-left: calc(1.6rem + 12px); }
+/* reduced motion: the text still appears, the note does not move */
+@media (prefers-reduced-motion: reduce) {
+  .secret-note:focus-visible, .secret-note:hover { transform: rotate(-4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation: none !important; scroll-behavior: auto !important; }
+}
