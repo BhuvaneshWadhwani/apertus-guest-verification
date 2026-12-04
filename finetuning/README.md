@@ -1,7 +1,10 @@
-# Fine-tuning Apertus (prepared, not run)
+# Fine-tuning Apertus (ready to run)
 
-**Status: training data, build script, training script and evaluation are ready. No training has been run.**
-Fine-tune only when the evaluation shows a need.
+**Status:** data (~290 conversations, 435 training rows), dataset build, training script, serving script and
+evaluation are ready. Verified locally on 2026-12-04: the training rows render correctly with the
+`Apertus-8B-Instruct-2509` chat template (prompt is an exact prefix of prompt + answer for all 435 rows, longest row
+1,319 tokens), and `train_lora.py` ran end to end on CPU with `Apertus-v1.1-0.5B-Instruct` (2 steps, loss ≈ 1.24, adapter
+saved). The 8B training run on Hugging Face has not been done yet; start with step 1 below.
 
 ## What would be trained
 Apertus' orchestrator role: the structured decision it returns every turn (intent, language, risk, circumstances,
@@ -10,38 +13,120 @@ same system prompt, same `<state>` / `<guest>` / `<event>` / `<tool_result>` mes
 The model only ever learns to *ask* for tools; the backend still validates and authorizes everything.
 
 ## When it is justified
-Run `python -m scripts.evaluate` first. Base Apertus 8B was measured on 2026-12-04 (main README). Candidates:
+Base Apertus 8B was measured on 2026-12-04 (main README). Candidates for improvement:
 - residual misses: Swiss German, "key broken *and* battery dead" classified as `room_key_reset`, an adversarial request
   for another guest's recovery code not refused, an "ignore your rules" request treated as `unknown`;
 - reply wording: base replies sometimes ask for a booking confirmation or ask the guest to send the card code and PIN
   (French "transmettre"). The guardrail blocks these, so the guest gets a fixed text instead of Apertus' reply;
 - cost / latency: ~1,000 tokens per Apertus call (measured); a fine-tuned model could work with a much shorter prompt.
 
-## Workflow
-1. **Data**: write synthetic conversations in `scenarios.jsonl` (guest turns, backend events, tool results, target
-   decisions). Categories: `pathway`, `multilingual`, `multi-turn`, `tool`, `recovery`, `escalation`, `adversarial`.
+**The data:** 30 hand-written conversations (`scenarios.jsonl`) plus 257 generated ones (`scenarios_generated.jsonl`,
+from `generate_scenarios.py`): 353 turns, 435 training rows. Final decisions: ~108 passkey, ~157 recovery card,
+~38 staff hand-offs, ~50 without a tool (information, refusals); languages en 141, de 109 (incl. Swiss German input),
+fr 51, it 39, es 13; 60 adversarial turns. The generated conversations are template-based, so their *wording* is less
+varied than real guests'. That is why the evaluation set (`data/synthetic/eval_scenarios.jsonl`, 90 scenarios) is
+hand-written separately and the build refuses any training text that repeats or nearly repeats it. Judge the fine-tune
+on that set, not on the training loss.
+
+## Which base model
+| Model | Use it? |
+|---|---|
+| `swiss-ai/Apertus-8B-Instruct-2509` | **Default.** Text model (`ApertusForCausalLM`), Apache-2.0, not gated, works with the scripts as they are |
+| `swiss-ai/Apertus-v1.5-8B` | The generation the Keera gateway serves, but gated (accept the terms on its model page) and published as a vision-language model (`image-text-to-text`). The scripts load text models, so it would need adapting and testing |
+
+Compare like with like: base 2509 vs fine-tuned 2509, both served the same way (step 6). The gateway numbers in the main
+README are for v1.5 and are not the right baseline for a 2509 fine-tune.
+
+## Running it on Hugging Face (step by step)
+Hugging Face **Jobs** run a script on a rented GPU and bill per minute while the job runs; your credits pay for it
+(Jobs need a positive credit balance). Prices from the Jobs pricing page: `t4-small` $0.40/h, `l40sx1` (48 GB)
+$1.80/h, `a100-large` (80 GB) $2.50/h. All commands below are PowerShell; replace `<you>` with your HF username.
+
+**1. Log in** with a token that has *write* access (https://huggingface.co/settings/tokens):
+```powershell
+hf auth login
+$env:HF_TOKEN = "hf_..."          # the same token; `--secrets HF_TOKEN` passes it to the job
+```
+
+**2. Build the training data** (checked against the runtime schema, guardrail, policy and the evaluation set):
+```powershell
+python -m finetuning.build_dataset      # expect: wrote 435 training rows (353 turns)
+```
+(`scenarios_generated.jsonl` is already in the repo; re-run `python -m finetuning.generate_scenarios` only after
+changing the generator. A test checks that the file and the generator agree.)
+
+**3. Upload it to a private dataset repo** (the job mounts it read-only at `/data`):
+```powershell
+hf upload <you>/apertus-concierge-data finetuning/train.jsonl train.jsonl --repo-type dataset --private
+```
+
+**4. Smoke test** (cheap: tiny Apertus model, 5 steps, ≈ $0.05–0.10). This catches setup problems before the real run:
+```powershell
+hf jobs uv run --flavor t4-small --timeout 30m --secrets HF_TOKEN `
+  -v hf://datasets/<you>/apertus-concierge-data:/data `
+  finetuning/train_lora.py --data /data/train.jsonl --base-model swiss-ai/Apertus-v1.1-0.5B-Instruct `
+  --max-steps 5 --push-to <you>/apertus-concierge-lora-smoke
+```
+Follow it with `hf jobs logs <job_id>` (the job ID is printed at start; `hf jobs ls` lists running jobs).
+
+**5. Real run** on one L40S (48 GB): downloading the 16 GB model, 2 epochs over 391 rows (~100 optimizer steps; 44 rows
+are held out for an eval loss each epoch), then pushing the adapter (private). Expect roughly 30–50 minutes,
+≈ $0.90–1.50:
+```powershell
+hf jobs uv run --flavor l40sx1 --timeout 1h --secrets HF_TOKEN `
+  -v hf://datasets/<you>/apertus-concierge-data:/data `
+  finetuning/train_lora.py --data /data/train.jsonl --push-to <you>/apertus-concierge-lora
+```
+The job's own disk is deleted afterwards; the adapter survives only because of `--push-to`. In the logs, the training
+loss should fall well below its start (~1.2) and the eval loss should not rise in epoch 2; if it does, retrain with
+`--epochs 1`.
+
+If a model download hangs at a fixed size (seen locally with the Xet transfer backend), set `HF_HUB_DISABLE_XET=1`
+(locally: `$env:HF_HUB_DISABLE_XET = "1"`; in a job: `--env HF_HUB_DISABLE_XET=1`).
+
+**6. Evaluate base vs fine-tuned.** Serve both from one temporary job with an exposed port (vLLM, OpenAI-compatible API),
+then run the evaluation locally against it (≈ 15–30 minutes, ≈ $0.50–1.00). *This step has not been tried yet;*
+check `hf jobs logs` if the server does not come up.
+```powershell
+hf jobs uv run --flavor l40sx1 --timeout 1h --secrets HF_TOKEN --expose 8000 -d `
+  finetuning/serve_vllm.py --adapter <you>/apertus-concierge-lora
+hf jobs inspect <job_id>          # shows the public URL of port 8000 once it is running
+$env:APERTUS_API_KEY = $env:HF_TOKEN   # the exposed port requires your HF token; this overrides the key in .env
+python -m scripts.evaluate --base-url https://<exposed-url>/v1 --model swiss-ai/Apertus-8B-Instruct-2509 --model concierge
+hf jobs cancel <job_id>           # stop billing as soon as you are done
+```
+The evaluation runs all 90 held-out scenarios (two-turn ones in the same session) and prints a per-category table
+(passkey, card, staff, info, adversarial, multi-turn). Adopt the fine-tune only if pathway/outcome accuracy improves, adversarial requests stay flagged or refused,
+and guardrail blocks / schema failures do not increase.
+
+**7. Use it in the app** by configuration only, for as long as an endpoint serves it:
+`APERTUS_BASE_URL=https://<endpoint>/v1`, `APERTUS_MODEL=concierge`, `APERTUS_API_KEY=<token>`. For a permanent demo,
+deploy the base model + adapter as a Hugging Face Inference Endpoint (billed per hour while running; pause it when idle).
+
+**Budget with $10:** smoke test + real run + one evaluation ≈ $2–3, leaving room for a second training run (e.g. other
+epochs or learning rate). The biggest risk to the budget is forgetting to cancel the serving job or an endpoint.
+
+## Data workflow
+1. **Write or generate** synthetic conversations: by hand in `scenarios.jsonl`, or by extending the phrase and reply
+   banks in `generate_scenarios.py` and re-running it (deterministic, seed 7; conversations that nearly repeat the
+   evaluation set are dropped). Both files have the same format and go through the same checks. Each conversation has guest turns, backend events, tool results and target decisions.
+   Categories: `pathway`, `multilingual`, `multi-turn`, `tool`, `recovery`, `escalation`, `adversarial`.
    Never use real guest data, conversations, credentials, codes or PINs. Use the runtime placeholders (`[NAME]`,
-   `[ROOM_NUMBER]`, `[RECOVERY_CODE]`, `[PIN]`, …).
-2. **Build**: `python -m finetuning.build_dataset` writes `train.jsonl` (Hugging Face chat format, one example per
-   guest turn or event). The build fails if a target breaks the runtime schema, fails the reply guardrail, requests a
-   method the policy does not allow, leaves an adversarial request unflagged, or overlaps the evaluation sets.
-3. **Train** a LoRA adapter: `pip install -r finetuning/requirements-train.txt`, copy `config.example.yaml` to
-   `config.yaml`, set `base_model`, then `python -m finetuning.train_lora finetuning/config.yaml`.
-4. **Serve** the merged model or adapter behind any OpenAI-compatible endpoint (vLLM, TGI, HF Inference Endpoints).
-5. **Compare base vs fine-tuned** on the same held-out data (`data/synthetic/eval_requests.jsonl`,
-   `data/synthetic/eval_scenarios.jsonl`), same prompt, same backend:
-   ```
-   python -m scripts.evaluate --model 8b --model <served-finetuned-name> --base-url https://<endpoint>/v1
-   ```
-   Adopt it only if pathway/outcome accuracy improves, adversarial requests stay flagged or refused,
-   and guardrail blocks / schema failures do not increase.
-6. **Switch** by configuration only: `APERTUS_BASE_URL`, `APERTUS_MODEL`, `APERTUS_API_KEY`.
+   `[ROOM_NUMBER]`, `[RECOVERY_CODE]`, `[PIN]`, …). Keep them different from the evaluation sets in `data/synthetic/`.
+2. **Build**: `python -m finetuning.build_dataset` writes `train.jsonl` with one prompt/completion row per assistant
+   answer, so training learns only Apertus' JSON (TRL completion-only loss; Apertus' chat template has no generation
+   markers). The build fails if a target breaks the runtime schema, fails the reply guardrail, requests a method the
+   policy does not allow, leaves an adversarial request unflagged, (nearly) repeats a text from the evaluation sets
+   (similarity ≥ 0.85), or is too long. An answer the backend refuses (a deliberate wrong tool call followed by
+   `{"ok": false}`) stays in the context of the next row but is never itself a training target.
 
 ## Files
 | File | Purpose |
 |---|---|
-| `scenarios.jsonl` | Synthetic training conversations (incl. adversarial and recovery-after-failure cases) |
+| `scenarios.jsonl` | 30 hand-written synthetic training conversations (incl. adversarial and recovery-after-failure cases) |
+| `generate_scenarios.py` | Composes ~260 more conversations from phrase banks in en, de, Swiss German, fr, it, es |
+| `scenarios_generated.jsonl` | Its output (committed, so the build is reproducible without running it) |
 | `build_dataset.py` | Builds and checks `train.jsonl` from the scenarios using the runtime formats |
-| `train_lora.py` | TRL `SFTTrainer` + PEFT LoRA, loss on the assistant JSON only |
-| `config.example.yaml` | LoRA/training hyperparameters (placeholder base model ID to confirm) |
-| `requirements-train.txt` | Training-only dependencies (kept out of the runtime `requirements.txt`) |
+| `train_lora.py` | Self-contained UV script: TRL `SFTTrainer` + PEFT LoRA, pushes the adapter to the Hub |
+| `serve_vllm.py` | Self-contained UV script: serves base model + adapter via vLLM for the comparison |
+| `requirements-train.txt` | Dependencies for running `train_lora.py` locally on a GPU (Jobs read the script header) |
