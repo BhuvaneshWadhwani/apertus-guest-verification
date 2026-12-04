@@ -1,5 +1,8 @@
 """FastAPI app: the end-to-end verification pipeline.
 
+Apertus (app/orchestrator.py) runs the conversation and chooses the verification pathway through
+validated tools; the deterministic backend here enforces the policy and authorizes.
+
 Guest flow:   POST /api/message -> POST /api/auth/verify (passkey) or /api/auth/recovery (card + PIN)
               -> POST /api/actions/execute
 Front desk:   POST /api/checkin/options -> POST /api/checkin/verify ; POST /api/checkin/recovery ;
@@ -18,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app import auth, config, database, messages, policy, privacy, router, sessions, speech
+from app import auth, config, database, messages, orchestrator, policy, privacy, router, sessions, speech, tools
 from app.apertus import DEFAULT_BASE_URL
 from app.sessions import log_event
 
@@ -92,10 +95,16 @@ def _llm_used(session: dict, usage: dict | None, data: str) -> None:
     log_event(session, "external", to=f"Apertus inference ({host})", data=data, chars=usage.get("chars_sent", 0))
 
 
-def _say(session: dict, response_id: str) -> dict:
+APERTUS_DATA = "redacted conversation and backend state labels (no credentials)"
+
+
+def _say(session: dict, response_id: str, reply: str | None = None) -> dict:
+    """Apertus' (guardrail-checked) reply if there is one, else the predefined text for response_id."""
+    if reply:
+        return {"response_id": response_id, "message": reply, "message_source": "apertus"}
     text, usage = router.localize(response_id, session.get("language", "en"))
     _llm_used(session, usage, "static response template for translation (no guest data)")
-    return {"response_id": response_id, "message": text}
+    return {"response_id": response_id, "message": text, "message_source": "template"}
 
 
 def _audit(session: dict | None, reservation_id: str | None, action: str, outcome: str) -> None:
@@ -104,20 +113,37 @@ def _audit(session: dict | None, reservation_id: str | None, action: str, outcom
         log_event(session, "retained", items=["security audit entry (reservation ID, action, outcome, time)"])
 
 
-def _finish(sid: str, session: dict, response_id: str, status: str, **extra) -> dict:
+def _finish(sid: str, session: dict, response_id: str, status: str, reply: str | None = None, **extra) -> dict:
     """End the session: delete temporary data and return the privacy receipt."""
-    out = {"status": status, **_say(session, response_id), **extra}
+    out = {"status": status, **_say(session, response_id, reply), **extra}
     events = list(session["events"])
     already_deleted = [e["item"] for e in events if e["kind"] == "deleted"]
     out["receipt"] = privacy.build_receipt(events, already_deleted + sessions.end_session(sid))
     return out
 
 
-def _escalate(sid: str, session: dict, reason: str) -> dict:
+def _escalate(sid: str, session: dict, reason: str, reply: str | None = None) -> dict:
     ticket = secrets.token_hex(3).upper()
     handoffs.append({"ticket": ticket, "reason": reason, "intent": session.get("intent"),
-                     "language": session.get("language"), "time": time.strftime("%H:%M")})
-    return _finish(sid, session, "ESCALATE", "escalated", ticket=ticket)
+                     "language": session.get("language"), "suspicious": bool(session.get("suspicious")),
+                     "time": time.strftime("%H:%M")})
+    return _finish(sid, session, "ESCALATE", "escalated", reply, ticket=ticket)
+
+
+def _flag_suspicious(session: dict) -> None:
+    if session.get("suspicious") and not session.get("suspicious_audited"):
+        session["suspicious_audited"] = True
+        _audit(session, None, "suspicious_request", "flagged: one verification attempt only")
+
+
+def _credential_offer(session: dict, req: policy.Requirement) -> dict:
+    """What the guest UI needs to show the allowed methods (the engine's list, Apertus' preferred one first)."""
+    out = {"methods": list(req.methods)}
+    if session.get("requested_method") in req.methods:
+        out["preferred_method"] = session["requested_method"]
+    if policy.allows(req, "passkey"):
+        out["auth_options"] = auth.authentication_options(session)
+    return out
 
 
 def require_staff(x_staff_token: str = Header(default="")) -> None:
@@ -135,30 +161,31 @@ def message(body: MessageIn):
     else:
         sid, session = sessions.new_session()
 
-    r = router.route(body.text)
-    req = policy.decide(r["intent"])  # the security engine decides, not the model
-    session.update(intent=r["intent"], language=r["language"], action=req.action, auth=req.auth)
+    calls_before = session.get("llm_calls", 0)
+    r = orchestrator.turn(session, body.text)   # Apertus orchestrates; rules are the floor and the fallback
+    req = policy.decide(session["intent"])      # the security engine decides what is required, not the model
 
     log_event(session, "processed", categories=["request text (in memory only, not stored)"])
     if r["redacted_categories"]:
         log_event(session, "redacted", categories=r["redacted_categories"])
-    calls_before = session.get("llm_calls", 0)
-    _llm_used(session, r["llm"], "redacted request text")
+    for usage in r["usages"]:
+        _llm_used(session, usage, APERTUS_DATA)
+    _flag_suspicious(session)
 
-    out = {"session_id": sid, "intent": r["intent"], "language": r["language"], "route": r["route"],
+    out = {"session_id": sid, "intent": session["intent"], "language": session["language"], "route": r["route"],
            "required_auth": req.auth, "injection_suspected": r["injection_suspected"],
-           **_say(session, req.response_id)}
+           "suspicious": bool(session.get("suspicious")), "circumstances": r["circumstances"]}
+    reply = r["reply"]
+    if req.auth == "deny":
+        _audit(session, None, session["intent"], "denied")
+        out.update(_finish(sid, session, req.response_id, "denied", reply))
+    elif req.auth == "staff" or session.get("escalate"):
+        out.update(_escalate(sid, session, session.get("escalate") or session["intent"], reply))
+    else:
+        out.update(_say(session, req.response_id, reply))
+        if req.auth == "credential":
+            out.update(_credential_offer(session, req))
     out["llm_calls"] = session.get("llm_calls", 0) - calls_before
-
-    if req.auth == "credential":
-        out["methods"] = list(req.methods)
-        if policy.allows(req, "passkey"):
-            out["auth_options"] = auth.authentication_options(session)
-    elif req.auth == "staff":
-        out.update(_escalate(sid, session, r["intent"]))
-    elif req.auth == "deny":
-        _audit(session, None, r["intent"], "denied")
-        out.update(_finish(sid, session, req.response_id, "denied"))
     return out
 
 
@@ -170,17 +197,25 @@ def _requirement(session: dict, method: str) -> policy.Requirement:
     return req
 
 
-def _auth_failed(sid: str, session: dict, code: str, method: str) -> dict:
-    """Shared failure path for every credential: audit, count, retry or escalate."""
+def _auth_failed(sid: str, session: dict, code: str, method: str, method_key: str) -> dict:
+    """Shared failure path for every credential: audit, count, then retry (with Apertus guidance) or escalate.
+    The limits are enforced here; Apertus can only make the outcome stricter (e.g. escalate earlier)."""
     log_event(session, "auth", method=method, ok=False)
     _audit(session, None, "verify", f"failed:{code}")
     session["failed_attempts"] += 1
-    if code not in auth.RETRYABLE or session["failed_attempts"] >= config.MAX_FAILED_ATTEMPTS:
+    session.update(verification="failed", verification_method=method_key)
+    if code not in auth.RETRYABLE or tools.attempts_left(session) == 0:
         return _escalate(sid, session, code) | {"reason": code}
-    out = {"status": "retry", "reason": code, **_say(session, "RETRY")}
-    if policy.allows(policy.decide(session.get("intent")), "passkey"):
-        out["auth_options"] = auth.authentication_options(session)
-    return out
+    req = policy.decide(session.get("intent"))
+    # Apertus sees only the method and the attempts left, never the credential or why exactly it failed.
+    reply, usages = orchestrator.event(session, "verification_failed", {"method": method_key,
+                                                                        "attempts_left": tools.attempts_left(session)})
+    for usage in usages:
+        _llm_used(session, usage, APERTUS_DATA)
+    _flag_suspicious(session)
+    if session.get("escalate") or tools.attempts_left(session) == 0:
+        return _escalate(sid, session, session.get("escalate") or code, reply) | {"reason": code}
+    return {"status": "retry", "reason": code, **_say(session, "RETRY", reply), **_credential_offer(session, req)}
 
 
 def _auth_ok(sid: str, session: dict, reservation, method: str, processed: list[str], retained: str) -> dict:
@@ -188,6 +223,7 @@ def _auth_ok(sid: str, session: dict, reservation, method: str, processed: list[
     log_event(session, "auth", method=method, ok=True)
     log_event(session, "processed", categories=processed + ["reservation validity"])
     log_event(session, "retained", items=[retained])
+    session.update(verification="verified", verification_method=method, reservation_id=reservation["id"])
     token = auth.issue_token(sid, session, reservation["id"], session["action"])
     return {"status": "verified", "token": token, "action": session["action"]}
 
@@ -211,7 +247,7 @@ def auth_verify(body: VerifyIn, request: Request):
     except auth.AuthError as e:
         if "challenge" not in session:  # consumed by this attempt
             log_event(session, "deleted", item="authentication challenge (single use)")
-        return _auth_failed(sid, session, e.code, method)
+        return _auth_failed(sid, session, e.code, method, "passkey")
 
     log_event(session, "deleted", item="authentication challenge (single use)")
     return _auth_ok(sid, session, reservation, method, ["passkey signature (no biometrics leave the device)"],
@@ -231,7 +267,7 @@ def auth_recovery(body: RecoveryIn, request: Request):
         if not database.consume_recovery(reservation["id"], auth.code_hash(body.code)):  # single use, atomic
             raise auth.AuthError("auth_failed")
     except auth.AuthError as e:
-        return _auth_failed(sid, session, e.code, method)
+        return _auth_failed(sid, session, e.code, method, "recovery_code")
     log_event(session, "deleted", item="recovery code (single use, invalidated)")
     return _auth_ok(sid, session, reservation, method, ["recovery code and PIN (checked against hashes only)"],
                     "nothing new (recovery card invalidated; ask the desk for a new one)")
@@ -325,6 +361,7 @@ def list_handoffs():
 @app.get("/api/status")
 def status():
     return {"routing_mode": config.ROUTING_MODE, "llm_available": router.llm_available(),
+            "orchestrator": "apertus" if router.llm_available() else "rules fallback",
             "languages": messages.LANGUAGES, "speech_available": speech.available(),
             "active_sessions": len(sessions.sessions), "metrics": router.metrics}
 

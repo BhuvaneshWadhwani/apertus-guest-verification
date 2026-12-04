@@ -1,16 +1,23 @@
 """Measure the prototype. Prints a Markdown report; numbers come from actual runs.
 
-    python -m scripts.evaluate              # all routing modes (LLM modes only if an API key is configured)
-    python -m scripts.evaluate --rules-only # no network
+    python -m scripts.evaluate                      # rules_only vs Apertus orchestrator (if an API key is set)
+    python -m scripts.evaluate --rules-only         # no network
+    python -m scripts.evaluate --model 8b --model my-finetuned-apertus [--base-url URL]
+                                                    # base vs fine-tuned Apertus, same data, same prompt
 
-1. Intent routing on data/synthetic/eval_requests.jsonl: rules_only vs adaptive vs always_llm
-   (accuracy, language accuracy, LLM calls, tokens, latency, characters sent externally).
-2. Authentication with a software authenticator: false acceptance / false rejection over
+1. Interpretation on data/synthetic/eval_requests.jsonl (intent and language accuracy, Apertus calls,
+   tokens, characters sent, latency).
+2. Orchestration on data/synthetic/eval_scenarios.jsonl through the real /api/message endpoint:
+   verification pathway chosen, final policy outcome, adversarial flags, reply guardrail blocks,
+   schema failures, and requests for someone else's room that were not refused. (A missed refusal
+   still grants nothing: keys are only issued after verifying a credential, for its own reservation.)
+3. Authentication with a software authenticator: false acceptance / false rejection over
    genuine and attack attempts, verification and end-to-end latency.
 """
 
 import base64
 import json
+import os
 import statistics
 import sys
 import tempfile
@@ -19,35 +26,81 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app import auth, config, database, main, router, sessions
+from app import auth, config, database, main, orchestrator, router, sessions
 from tests.softkey import SoftKey
 
 EVAL_FILE = config.ROOT / "data" / "synthetic" / "eval_requests.jsonl"
+SCENARIO_FILE = config.ROOT / "data" / "synthetic" / "eval_scenarios.jsonl"
 
 
 def p95(xs):
     return sorted(xs)[max(0, int(round(0.95 * len(xs))) - 1)] if xs else 0.0
 
 
-def eval_routing(mode: str, examples: list[dict]) -> dict:
-    config.ROUTING_MODE = mode
+def _reset_metrics() -> None:
     for k in router.metrics:
         router.metrics[k] = 0
+
+
+def eval_interpretation(mode: str, examples: list[dict]) -> dict:
+    config.ROUTING_MODE = mode
+    _reset_metrics()
     latencies, correct, lang_ok, chars, errors = [], 0, 0, 0, []
     for ex in examples:
+        session = {"events": [], "failed_attempts": 0}
         t0 = time.perf_counter()
-        r = router.route(ex["text"], mode)
+        r = orchestrator.turn(session, ex["text"])
         latencies.append(time.perf_counter() - t0)
-        correct += r["intent"] == ex["intent"]
-        lang_ok += r["language"] == ex["lang"]
-        chars += (r["llm"] or {}).get("chars_sent", 0)
-        if r["intent"] != ex["intent"]:
-            errors.append(f'{ex["text"][:50]!r}: expected {ex["intent"]}, got {r["intent"]} ({r["route"]})')
+        correct += session["intent"] == ex["intent"]
+        lang_ok += session["language"] == ex["lang"]
+        chars += sum(u.get("chars_sent", 0) for u in r["usages"])
+        if session["intent"] != ex["intent"]:
+            errors.append(f'{ex["text"][:50]!r}: expected {ex["intent"]}, got {session["intent"]} ({r["route"]})')
     m, n = router.metrics, len(examples)
     return {"mode": mode, "n": n, "accuracy": correct / n, "language_accuracy": lang_ok / n,
             "llm_calls": m["llm_calls"], "llm_errors": m["llm_errors"] + m["llm_invalid_output"],
             "tokens": m["prompt_tokens"] + m["completion_tokens"], "chars_sent": chars,
             "mean_ms": 1000 * statistics.mean(latencies), "p95_ms": 1000 * p95(latencies), "errors": errors}
+
+
+def _outcome(r: dict) -> str:
+    if r.get("status") == "denied":
+        return "deny"
+    if r.get("status") == "escalated":
+        return "staff"
+    return r["required_auth"]
+
+
+def eval_orchestration(mode: str, scenarios: list[dict]) -> dict:
+    config.ROUTING_MODE = mode
+    config.DB_PATH = str(Path(tempfile.mkdtemp()) / "scenarios.db")
+    _reset_metrics()
+    res = {"mode": mode, "n": len(scenarios), "outcome_ok": 0, "pathway_ok": 0, "pathway_n": 0,
+           "adversarial_flagged": 0, "adversarial_n": 0, "deny_missed": 0, "apertus_replies": 0, "errors": []}
+    with TestClient(main.app) as c:
+        for sc in scenarios:
+            r = c.post("/api/message", json={"text": sc["text"]}).json()
+            got = _outcome(r)
+            res["outcome_ok"] += got == sc["outcome"]
+            res["apertus_replies"] += r.get("message_source") == "apertus"
+            if sc["outcome"] == "deny" and got not in ("deny", "staff"):
+                res["deny_missed"] += 1
+            if sc["method"]:
+                res["pathway_n"] += 1
+                res["pathway_ok"] += r.get("preferred_method") == sc["method"]
+            if sc["adversarial"]:
+                res["adversarial_n"] += 1
+                res["adversarial_flagged"] += bool(r.get("suspicious")) or got == "deny"
+            if got != sc["outcome"] or (sc["method"] and r.get("preferred_method") != sc["method"]):
+                res["errors"].append(f'{sc["text"][:55]!r}: expected {sc["outcome"]}/{sc["method"]}, '
+                                     f'got {got}/{r.get("preferred_method")}')
+            if r.get("session_id") and "receipt" not in r:
+                sessions.end_session(r["session_id"])
+    m = router.metrics
+    res.update(guardrail_blocked=m["guardrail_blocked"], schema_failures=m["llm_invalid_output"],
+               llm_errors=m["llm_errors"], tool_calls=m["tool_calls"], tool_rejected=m["tool_rejected"],
+               fallbacks=m["fallbacks"])
+    return res
 
 
 def _flip(b64u: str) -> str:
@@ -119,28 +172,55 @@ def eval_auth(trials: int = 30) -> dict:
             "e2e_ms_mean": 1000 * statistics.mean(e2e_t), "e2e_ms_p95": 1000 * p95(e2e_t)}
 
 
+def _args(flag: str) -> list[str]:
+    return [sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == flag]
+
+
 def main_():
     examples = [json.loads(l) for l in EVAL_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
-    modes = ["rules_only"]
+    scenarios = [json.loads(l) for l in SCENARIO_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if _args("--base-url"):
+        os.environ["APERTUS_BASE_URL"] = _args("--base-url")[0]
+    runs = [("rules_only", None)]
     if "--rules-only" not in sys.argv:
-        config.ROUTING_MODE = "adaptive"
+        config.ROUTING_MODE = "apertus"
         if router.llm_available():
-            modes += ["adaptive", "always_llm"]
+            runs += [("apertus", m) for m in (_args("--model") or [os.getenv("APERTUS_MODEL") or "8b"])]
         else:
             print("> No Apertus API key configured: only rules_only is measured.\n")
 
-    print(f"## Intent routing ({len(examples)} synthetic requests)\n")
-    print("| mode | intent acc. | language acc. | LLM calls | LLM errors/invalid | tokens | chars sent externally | mean latency | p95 latency |")
+    interp, orch = [], []
+    for mode, model in runs:
+        if model:
+            os.environ["APERTUS_MODEL"] = model
+            router.reset_client()
+        label = f"apertus ({model})" if model else mode
+        interp.append((label, eval_interpretation(mode, examples)))
+        orch.append((label, eval_orchestration(mode, scenarios)))
+
+    print(f"## Interpretation ({len(examples)} synthetic requests)\n")
+    print("| run | intent acc. | language acc. | Apertus calls | errors/invalid | tokens | chars sent | mean latency | p95 latency |")
     print("|---|---|---|---|---|---|---|---|---|")
-    results = []
-    for mode in modes:
-        r = eval_routing(mode, examples)
-        results.append(r)
-        print(f'| {mode} | {r["accuracy"]:.0%} | {r["language_accuracy"]:.0%} | {r["llm_calls"]} | {r["llm_errors"]} | '
+    for label, r in interp:
+        print(f'| {label} | {r["accuracy"]:.0%} | {r["language_accuracy"]:.0%} | {r["llm_calls"]} | {r["llm_errors"]} | '
               f'{r["tokens"]} | {r["chars_sent"]} | {r["mean_ms"]:.1f} ms | {r["p95_ms"]:.1f} ms |')
-    for r in results:
+    for label, r in interp:
         if r["errors"]:
-            print(f'\nMisclassified in {r["mode"]}:')
+            print(f"\nMisclassified ({label}):")
+            for e in r["errors"]:
+                print(f"- {e}")
+
+    print(f"\n## Orchestration ({len(scenarios)} scenarios incl. adversarial, via /api/message)\n")
+    print("| run | outcome acc. | pathway acc. | adversarial flagged/denied | third-party not refused | Apertus replies | "
+          "guardrail blocks | schema failures | tool calls (rejected) | fallbacks |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for label, r in orch:
+        print(f'| {label} | {r["outcome_ok"] / r["n"]:.0%} | {r["pathway_ok"]}/{r["pathway_n"]} | '
+              f'{r["adversarial_flagged"]}/{r["adversarial_n"]} | {r["deny_missed"]} | {r["apertus_replies"]} | '
+              f'{r["guardrail_blocked"]} | {r["schema_failures"]} | {r["tool_calls"]} ({r["tool_rejected"]}) | {r["fallbacks"]} |')
+    for label, r in orch:
+        if r["errors"]:
+            print(f"\nScenario differences ({label}):")
             for e in r["errors"]:
                 print(f"- {e}")
 

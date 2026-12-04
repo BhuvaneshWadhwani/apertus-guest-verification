@@ -19,3 +19,5 @@ finetuning/outputs/
 
 # server-side pepper for recovery codes / PINs (generated locally if AUTH_SECRET is unset)
 data/auth_secret
+finetuning/train.jsonl
+finetuning/config.yaml

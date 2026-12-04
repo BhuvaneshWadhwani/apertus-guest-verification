@@ -3,7 +3,7 @@
 import json
 
 from app import config, privacy, router, sessions
-from tests.conftest import start_key_reset
+from tests.conftest import decision, start_key_reset
 
 PII_TEXT = ("Hi, my name is Anna Muster, room 214, email anna.muster@example.com, phone +41 79 123 45 67, "
             "born 12.03.1985, passport X1234567, card 4111 1111 1111 1111. My key card is broken.")
@@ -22,36 +22,26 @@ def test_ordinary_text_is_untouched():
     assert cats == [] and text == "I am locked out, my key card does not work"
 
 
-def test_only_redacted_text_reaches_apertus(client, monkeypatch):
-    monkeypatch.setattr(config, "ROUTING_MODE", "always_llm")
-    monkeypatch.setattr(router, "llm_available", lambda: True)
-    sent = []
-
-    def fake(system, user, max_tokens=120):
-        sent.append(system + user)
-        return json.dumps({"intent": "room_key_reset", "language": "en", "suggested_verification": "passkey",
-                           "response_id": "REQUEST_CREDENTIAL"}), 40, 20, 0.01
-    monkeypatch.setattr(router, "call_llm", fake)
+def test_only_redacted_text_reaches_apertus(client, apertus):
+    apertus.script = [decision()]
     r = client.post("/api/message", json={"text": PII_TEXT}).json()
-    assert len(sent) == 1
+    assert r["route"] == "apertus" and len(apertus.sent) == 1
+    sent = apertus.all_text()
     for leaked in ("Anna", "anna.muster", "4111", "X1234567", "214"):
-        assert leaked not in sent[0]
-    # session holds no request text, only derived labels
+        assert leaked not in sent
+    # the session keeps only redacted context, deleted with the session
     assert "Anna" not in repr(sessions.sessions.get(r["session_id"]))
 
 
-def test_receipt_reports_external_transmission(client, guest, monkeypatch):
-    monkeypatch.setattr(config, "ROUTING_MODE", "always_llm")
-    monkeypatch.setattr(router, "llm_available", lambda: True)
-    monkeypatch.setattr(router, "call_llm", lambda *a, **k: (json.dumps(
-        {"intent": "room_key_reset", "language": "en", "suggested_verification": "passkey",
-         "response_id": "REQUEST_CREDENTIAL"}), 40, 20, 0.01))
+def test_receipt_reports_external_transmission(client, guest, apertus):
+    apertus.script = [decision(tool={"name": "request_passkey_auth", "args": {}})]
     r = client.post("/api/message", json={"text": "My key is broken, email me at a@b.ch"}).json()
     v = client.post("/api/auth/verify", json={"session_id": r["session_id"],
                                               "credential": guest.assertion(r["auth_options"])}).json()
     rc = client.post("/api/actions/execute", json={"session_id": r["session_id"], "token": v["token"]}).json()["receipt"]
-    assert rc["transmitted_externally"][0]["data"] == "redacted request text"
+    assert rc["transmitted_externally"][0]["data"].startswith("redacted conversation")
     assert rc["personal_data_detected_and_removed_before_ai"] == ["email"]
+    assert "temporary conversation context (redacted)" in rc["deleted"]
 
 
 def test_rules_only_receipt_sends_nothing(client, guest):

@@ -1,10 +1,12 @@
-# Placeholder LoRA/PEFT configuration. Not used by the app; nothing trains automatically.
+# LoRA/PEFT configuration for finetuning/train_lora.py. Not used by the app; nothing trains automatically.
 # Copy to config.yaml and adjust once a fine-tuning run is justified (see README.md).
 
-base_model: swiss-ai/<apertus-1.5-8b-instruct>   # TODO: confirm the exact Hugging Face model ID and licence
-dataset: finetuning/examples.jsonl               # synthetic data only
-eval_dataset: data/synthetic/eval_requests.jsonl # held out; do not train on it
+base_model: swiss-ai/Apertus-8B-Instruct-2509   # TODO: confirm the Hugging Face ID matching the served v1.5 model, and its licence
+dataset: finetuning/train.jsonl                  # built by `python -m finetuning.build_dataset` (synthetic only)
+validation_split: 0.1                            # in-distribution check only; the real comparison is scripts/evaluate.py
 output_dir: finetuning/outputs/                  # git-ignored
+seed: 0
+hub_model_id:                                    # e.g. <org>/apertus-concierge-lora (pushed as a private repo); empty = no push
 
 lora:
   r: 16
@@ -15,8 +17,8 @@ lora:
 training:
   epochs: 3
   learning_rate: 2.0e-4
-  batch_size: 8
-  max_seq_length: 1024
+  batch_size: 4
+  gradient_accumulation_steps: 2
+  max_seq_length: 3072        # longest example today is ~4.6k characters (~1.3k tokens); headroom for longer chats
   bf16: true
-
-push_to_hub: false   # set a private repo ID before pushing
+  assistant_only_loss: true

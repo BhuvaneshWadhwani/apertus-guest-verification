@@ -10,8 +10,9 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
-# Inference routing: adaptive (rules first, Apertus when useful) | rules_only | always_llm
-ROUTING_MODE = os.getenv("ROUTING_MODE", "adaptive")
+# apertus: Apertus orchestrates every guest turn (rules are the safety floor and the fallback)
+# rules_only: no model at all (offline demo, tests). Older values (adaptive, always_llm) mean apertus.
+ROUTING_MODE = os.getenv("ROUTING_MODE", "apertus")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "20"))
 
 # WebAuthn relying party. ORIGIN must match the URL in the browser exactly.

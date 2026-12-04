@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from app import auth, config, database, router
-from tests.conftest import start_key_reset
+from tests.conftest import decision, start_key_reset
 
 PIN = "4827"
 
@@ -219,18 +219,23 @@ def test_audit_holds_no_secrets(client, card):
 
 # ---------------------------------------------------------------- secrets never reach Apertus
 
-def test_code_and_pin_typed_in_chat_never_reach_apertus(client, card, monkeypatch):
-    monkeypatch.setattr(config, "ROUTING_MODE", "always_llm")
-    monkeypatch.setattr(router, "llm_available", lambda: True)
-    sent = []
-
-    def fake(system, user, max_tokens=120):
-        sent.append(system + user)
-        return json.dumps({"intent": "lost_device", "language": "en", "suggested_verification": "credential",
-                           "response_id": "REQUEST_RECOVERY_CARD"}), 40, 20, 0.01
-    monkeypatch.setattr(router, "call_llm", fake)
-
+def test_code_and_pin_typed_in_chat_never_reach_apertus(client, card, apertus):
+    apertus.script = [decision("lost_device", "Please use the secure card form.",
+                               tool={"name": "request_recovery_auth", "args": {}})]
     r = client.post("/api/message", json={"text": f"forgot my phone, my card says {card.lower()} and pin {PIN}"}).json()
-    assert sent and all(card.lower() not in s and card not in s and PIN not in s for s in sent)
-    assert "[RECOVERY_CODE]" in sent[0] and "[PIN]" in sent[0]
-    assert r["methods"] == ["recovery_code"]
+    sent = apertus.all_text()
+    assert card.lower() not in sent and card not in sent and PIN not in sent
+    assert "[RECOVERY_CODE]" in sent and "[PIN]" in sent
+    assert r["methods"] == ["recovery_code"] and r["preferred_method"] == "recovery_code"
+
+
+def test_failed_card_attempt_tells_apertus_nothing_secret(client, card, apertus):
+    apertus.script = [decision("lost_device", "Please use the card form.", tool={"name": "request_recovery_auth", "args": {}}),
+                      decision("lost_device", "That did not match. Please check the card and try once more.")]
+    sid = client.post("/api/message", json={"text": "I forgot my phone"}).json()["session_id"]
+    v = client.post("/api/auth/recovery", json={"session_id": sid, "code": card, "pin": "5739"}).json()
+    assert v["status"] == "retry" and v["message_source"] == "apertus" and "check the card" in v["message"]
+    event = apertus.sent[-1][-1]["content"]
+    assert "verification_failed" in event and '"attempts_left": 2' in event
+    sent = apertus.all_text()
+    assert card not in sent and auth.normalize_code(card) not in sent and "5739" not in sent and PIN not in sent

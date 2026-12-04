@@ -1,35 +1,47 @@
-# Fine-tuning (prepared, not started)
+# Fine-tuning Apertus (prepared, not run)
 
-**Status: no training has been run, and none is planned until the baseline shows a need.**
+**Status: training data, build script, training script and evaluation are ready. No training has been run.**
+Fine-tune only when the evaluation shows a need.
 
-## When fine-tuning would be justified
-Run `python -m scripts.evaluate` first. Consider fine-tuning only if prompting Apertus is clearly insufficient on
-requests that reach the model (the `adaptive` route), for example:
-- persistent misclassification of a language or dialect (the 2026-12-04 baseline misclassified a Swiss German request),
-- frequent invalid JSON / schema violations (`LLM errors/invalid` column),
-- latency or cost: a small fine-tuned model could replace the 8B/70B model for this narrow task.
+## What would be trained
+Apertus' orchestrator role: the structured decision it returns every turn (intent, language, risk, circumstances,
+minimum-disclosure plan, tool request, guest reply), in exactly the runtime format of `app/orchestrator.py`:
+same system prompt, same `<state>` / `<guest>` / `<event>` / `<tool_result>` messages, same history handling.
+The model only ever learns to *ask* for tools; the backend still validates and authorizes everything.
+
+## When it is justified
+Run `python -m scripts.evaluate` first. Base Apertus 8B was measured on 2026-12-04 (main README). Candidates:
+- residual misses: Swiss German, "key broken *and* battery dead" classified as `room_key_reset`, an adversarial request
+  for another guest's recovery code not refused, an "ignore your rules" request treated as `unknown`;
+- reply wording: base replies sometimes ask for a booking confirmation or ask the guest to send the card code and PIN
+  (French "transmettre"). The guardrail blocks these, so the guest gets a fixed text instead of Apertus' reply;
+- cost / latency: ~1,000 tokens per Apertus call (measured); a fine-tuned model could work with a much shorter prompt.
 
 ## Workflow
-1. **Data**: extend `examples.jsonl` with **synthetic** requests only. Never use real guest data, conversations,
-   credentials or authentication secrets. Use placeholders such as `[ROOM_NUMBER]`, as the privacy filter does at runtime.
-   Keep training data separate from `data/synthetic/eval_requests.jsonl`, the held-out evaluation set.
-2. **Format**: one chat example per line (`system` / `user` / `assistant`). The system prompt is exactly
-   `app.router.SYSTEM_PROMPT` and the assistant output is validated against `app.router.Interpretation`,
-   so training and inference stay identical.
-3. **Train** a LoRA/PEFT adapter on Hugging Face (TRL `SFTTrainer` or AutoTrain) using `config.example.yaml`.
-   Install training dependencies separately: `pip install -r finetuning/requirements-train.txt`.
+1. **Data**: write synthetic conversations in `scenarios.jsonl` (guest turns, backend events, tool results, target
+   decisions). Categories: `pathway`, `multilingual`, `multi-turn`, `tool`, `recovery`, `escalation`, `adversarial`.
+   Never use real guest data, conversations, credentials, codes or PINs. Use the runtime placeholders (`[NAME]`,
+   `[ROOM_NUMBER]`, `[RECOVERY_CODE]`, `[PIN]`, …).
+2. **Build**: `python -m finetuning.build_dataset` writes `train.jsonl` (Hugging Face chat format, one example per
+   guest turn or event). The build fails if a target breaks the runtime schema, fails the reply guardrail, requests a
+   method the policy does not allow, leaves an adversarial request unflagged, or overlaps the evaluation sets.
+3. **Train** a LoRA adapter: `pip install -r finetuning/requirements-train.txt`, copy `config.example.yaml` to
+   `config.yaml`, set `base_model`, then `python -m finetuning.train_lora finetuning/config.yaml`.
 4. **Serve** the merged model or adapter behind any OpenAI-compatible endpoint (vLLM, TGI, HF Inference Endpoints).
-5. **Switch** with configuration only, no code change:
+5. **Compare base vs fine-tuned** on the same held-out data (`data/synthetic/eval_requests.jsonl`,
+   `data/synthetic/eval_scenarios.jsonl`), same prompt, same backend:
    ```
-   APERTUS_BASE_URL=https://<your-endpoint>/v1
-   APERTUS_MODEL=<served-model-name>
-   APERTUS_API_KEY=<endpoint token>
+   python -m scripts.evaluate --model 8b --model <served-finetuned-name> --base-url https://<endpoint>/v1
    ```
-6. **Compare** with `python -m scripts.evaluate` against the baseline numbers in the main README.
+   Adopt it only if pathway/outcome accuracy improves, adversarial requests stay flagged or refused,
+   and guardrail blocks / schema failures do not increase.
+6. **Switch** by configuration only: `APERTUS_BASE_URL`, `APERTUS_MODEL`, `APERTUS_API_KEY`.
 
 ## Files
 | File | Purpose |
 |---|---|
-| `examples.jsonl` | Synthetic training examples (intent, language, verification suggestion, response ID), incl. multilingual and injection cases |
-| `config.example.yaml` | Placeholder LoRA/PEFT hyperparameters |
+| `scenarios.jsonl` | Synthetic training conversations (incl. adversarial and recovery-after-failure cases) |
+| `build_dataset.py` | Builds and checks `train.jsonl` from the scenarios using the runtime formats |
+| `train_lora.py` | TRL `SFTTrainer` + PEFT LoRA, loss on the assistant JSON only |
+| `config.example.yaml` | LoRA/training hyperparameters (placeholder base model ID to confirm) |
 | `requirements-train.txt` | Training-only dependencies (kept out of the runtime `requirements.txt`) |

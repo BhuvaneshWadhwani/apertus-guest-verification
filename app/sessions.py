@@ -70,6 +70,8 @@ def end_session(sid: str) -> list[str]:
         deleted.append("unused authentication challenge")
     if session.get("intent"):
         deleted.append("detected intent and language")
+    if session.get("history"):
+        deleted.append("temporary conversation context (redacted)")
     for tok in session.get("tokens", []):
         if tokens.pop(tok) is not None:
             deleted.append("unused authorization token")

@@ -69,9 +69,11 @@ function play(responseId) {
 function say(r) {
   if (r.language) lang = r.language;
   add("msg bot", r.message);
-  play(r.response_id);
+  if (r.message_source !== "apertus") play(r.response_id);  // pre-recorded audio exists only for fixed texts
   const meta = [r.route && `route: ${r.route}`, r.intent && `intent: ${r.intent}`, r.required_auth && `auth: ${r.required_auth}`,
-                r.llm_calls !== undefined && `LLM calls: ${r.llm_calls}`, r.injection_suspected && "⚠ injection attempt flagged",
+                r.llm_calls !== undefined && `Apertus calls: ${r.llm_calls}`, r.message_source && `reply: ${r.message_source}`,
+                r.circumstances && r.circumstances.length && `circumstances: ${r.circumstances.join(", ")}`,
+                r.suspicious && "⚠ flagged suspicious (one attempt only)",
                 r.reason && `reason: ${r.reason}`, r.ticket && `staff ticket: ${r.ticket}`].filter(Boolean);
   if (meta.length) add("meta", meta.join(" · "));
   if (r.receipt) { showReceipt(r.receipt); sessionId = null; }
@@ -99,27 +101,34 @@ async function finishVerified(v) {
 async function handleVerify(v, methods) {
   if (v.status === "verified") return finishVerified(v);
   say(v);
-  if (v.status === "retry") credentialChoice(methods, v.auth_options);
+  if (v.status === "retry") credentialChoice(v.methods || methods, v.auth_options, v.preferred_method);
 }
 
 // The security engine (server) decides which methods are allowed; we only show those.
-function credentialChoice(methods, options) {
+// Apertus' preferred method (validated by the server) is shown first.
+function credentialChoice(methods, options, preferred) {
+  if (preferred) methods = [preferred, ...methods.filter(m => m !== preferred)];
   const box = document.createElement("div"); box.className = "big"; box.setAttribute("role", "group");
   box.setAttribute("aria-label", "How would you like to confirm?");
   const btn = (label, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label;
                                     if (cls) b.className = cls; b.onclick = fn; box.appendChild(b); return b; };
   const lock = (v) => box.querySelectorAll("button").forEach(b => b.disabled = v);
 
-  if (methods.includes("passkey")) btn("Use my passkey (phone)", "", async () => {
+  const methodButtons = {};
+  methodButtons.passkey = () => btn("Use my passkey (phone)", methods[0] === "passkey" ? "" : "secondary", async () => {
     lock(true);
     let cred;
-    try { cred = await getPasskey(options); }
+    try {
+      if (!options) options = (await api("/api/auth/options", { session_id: sessionId })).auth_options;
+      cred = await getPasskey(options);
+    }
     catch (e) { add("meta", `Passkey prompt cancelled (${e.name}).`); lock(false); return; }
     try { box.remove(); await handleVerify(await api("/api/auth/verify", { session_id: sessionId, credential: cred }), methods); }
     catch (e) { add("meta", `Error: ${e.message}`); sessionId = null; }
   });
-  if (methods.includes("recovery_code")) btn("Use my recovery card", methods.includes("passkey") ? "secondary" : "",
-                                             () => { box.remove(); recoveryForm(methods); });
+  methodButtons.recovery_code = () => btn("Use my recovery card", methods[0] === "recovery_code" ? "" : "secondary",
+                                          () => { box.remove(); recoveryForm(methods); });
+  methods.forEach(m => methodButtons[m] && methodButtons[m]());
   btn("I need staff", "secondary", async () => { box.remove(); say(await api("/api/escalate", { session_id: sessionId })); });
   log.appendChild(box); box.scrollIntoView(); box.querySelector("button").focus();
 }
@@ -141,7 +150,7 @@ function recoveryForm(methods) {
     code.value = raw.match(/.{1,4}/g)?.join("-") ?? "";
   };
   pin.oninput = () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 4); };
-  f.querySelector("button.secondary").onclick = () => { f.remove(); credentialChoice(methods); };
+  f.querySelector("button.secondary").onclick = () => { f.remove(); credentialChoice(methods, null, null); };
   f.onsubmit = async (ev) => {
     ev.preventDefault();
     if (!/^\d{4}$/.test(pin.value)) { status.textContent = "Please enter your 4-digit PIN."; pin.focus(); return; }
@@ -163,7 +172,7 @@ document.getElementById("form").onsubmit = async (ev) => {
     const r = await api("/api/message", { text, session_id: sessionId });
     sessionId = r.receipt ? null : r.session_id;
     say(r);
-    if (r.required_auth === "credential") credentialChoice(r.methods, r.auth_options);
+    if (r.required_auth === "credential" && !r.receipt) credentialChoice(r.methods, r.auth_options, r.preferred_method);
   } catch (e) {
     if (e.message === "session_expired") { sessionId = null; add("meta", "Session expired; please send your request again."); }
     else add("meta", `Error: ${e.message}`);

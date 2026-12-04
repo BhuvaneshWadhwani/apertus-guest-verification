@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -50,3 +52,42 @@ def start_key_reset(client, text: str = "My key card stopped working") -> dict:
     r = client.post("/api/message", json={"text": text})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+# ---------------------------------------------------------------- scripted Apertus (no network)
+
+class FakeApertus:
+    """Stands in for router.call_llm. Answers from `script` in order and records every request.
+    An empty script raises, which the orchestrator treats like an outage (rules fallback)."""
+
+    def __init__(self):
+        self.script: list = []
+        self.sent: list[list[dict]] = []
+
+    def __call__(self, messages, max_tokens=300):
+        self.sent.append(messages)
+        if not self.script:
+            raise TimeoutError("no scripted answer")
+        r = self.script.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return (r if isinstance(r, str) else json.dumps(r)), 50, 20, 0.01
+
+    def all_text(self) -> str:
+        return "\n".join(m["content"] for msgs in self.sent for m in msgs)
+
+
+def decision(intent: str = "room_key_reset", reply: str = "Let's get you back into your room.", tool=None,
+             language: str = "en", **kw) -> dict:
+    d = {"intent": intent, "language": language, "risk": "none", "circumstances": [],
+         "disclosure_plan": "nothing", "tool": tool, "reply": reply}
+    return d | kw
+
+
+@pytest.fixture
+def apertus(monkeypatch) -> FakeApertus:
+    monkeypatch.setattr(config, "ROUTING_MODE", "apertus")
+    monkeypatch.setattr(router, "llm_available", lambda: True)
+    fake = FakeApertus()
+    monkeypatch.setattr(router, "call_llm", fake)
+    return fake

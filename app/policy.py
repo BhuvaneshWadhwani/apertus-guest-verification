@@ -1,7 +1,7 @@
 """Deterministic security engine: intent -> required authentication.
 
 This table is the only place that decides what a request needs and which verification
-methods may satisfy it. Model output (including its `suggested_verification`) never lowers
+methods may satisfy it. Apertus orchestrates the conversation, but its output never lowers
 a requirement. Anything unknown falls back to the safe default.
 """
 
