@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Concierge</title>
+<style>
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #1d2433; background: #f6f7f9; }
+  h1 { font-size: 1.3rem; margin-bottom: .2rem; }
+  .sub { color: #667; margin-top: 0; font-size: .9rem; }
+  #log { display: flex; flex-direction: column; gap: .5rem; margin: 1rem 0; }
+  .msg { padding: .6rem .8rem; border-radius: 10px; max-width: 85%; }
+  .bot { background: #fff; border: 1px solid #dde1e8; align-self: flex-start; }
+  .me { background: #2b5cd6; color: #fff; align-self: flex-end; }
+  .meta { font-size: .75rem; color: #889; align-self: flex-start; }
+  .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+  form { display: flex; gap: .5rem; }
+  input[type=text] { flex: 1; padding: .6rem; border: 1px solid #c8cdd6; border-radius: 8px; font: inherit; }
+  button { padding: .55rem .9rem; border: 0; border-radius: 8px; background: #2b5cd6; color: #fff; font: inherit; cursor: pointer; }
+  button.secondary { background: #e4e7ee; color: #1d2433; }
+  button:disabled { opacity: .5; cursor: default; }
+  .receipt { background: #fff; border: 1px solid #b9d3b9; border-left: 4px solid #3a8a3a; border-radius: 8px; padding: .6rem .9rem; font-size: .85rem; }
+  .receipt h3 { margin: .2rem 0 .4rem; font-size: .95rem; }
+  .receipt dt { font-weight: 600; margin-top: .3rem; }
+  .receipt dd { margin: 0 0 0 .8rem; }
+  footer { margin-top: 1.5rem; font-size: .8rem; color: #889; }
+</style>
+</head>
+<body>
+<h1>Night Concierge</h1>
+<p class="sub">Prototype. Synthetic data only. <label><input type="checkbox" id="voice"> voice output</label></p>
+
+<div id="log"></div>
+
+<form id="form">
+  <input type="text" id="text" placeholder="e.g. My key card stopped working" autocomplete="off" maxlength="1000" required>
+  <button type="button" id="mic" class="secondary" hidden title="Speak (processed locally)">🎤</button>
+  <button>Send</button>
+</form>
+
+<footer>Front desk: <a href="/checkin">check-in / passkey enrollment</a> · <a href="/api/status">status &amp; metrics</a></footer>
+
+<script src="/static/webauthn.js"></script>
+<script>
+const log = document.getElementById("log");
+let sessionId = null, lang = "en";
+
+function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; log.appendChild(d); d.scrollIntoView(); return d; }
+
+function play(responseId) {
+  if (!document.getElementById("voice").checked) return;
+  new Audio(`/audio/${lang}/${responseId}.mp3`).play().catch(() => {});  // silently skip if no audio file
+}
+
+function say(r) {
+  if (r.language) lang = r.language;
+  add("msg bot", r.message);
+  play(r.response_id);
+  const meta = [r.route && `route: ${r.route}`, r.intent && `intent: ${r.intent}`, r.required_auth && `auth: ${r.required_auth}`,
+                r.llm_calls !== undefined && `LLM calls: ${r.llm_calls}`, r.injection_suspected && "⚠ injection attempt flagged",
+                r.reason && `reason: ${r.reason}`, r.ticket && `staff ticket: ${r.ticket}`].filter(Boolean);
+  if (meta.length) add("meta", meta.join(" · "));
+  if (r.receipt) { showReceipt(r.receipt); sessionId = null; }
+}
+
+function showReceipt(rc) {
+  const d = document.createElement("div"); d.className = "receipt";
+  const fmt = v => Array.isArray(v) ? (v.length ? v.map(x => typeof x === "object" ? `${x.data} → ${x.to} (${x.chars} chars)` : x).join("; ") : "none") : v;
+  const rows = [["Authentication", rc.authentication_method], ["Processed", rc.information_processed],
+                ["Removed before AI", rc.personal_data_detected_and_removed_before_ai], ["Sent externally", rc.transmitted_externally],
+                ["Retained", rc.retained], ["Deleted now", rc.deleted]];
+  d.innerHTML = "<h3>Privacy receipt</h3><dl></dl>";
+  for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = fmt(v); d.lastChild.append(dt, dd); }
+  const note = document.createElement("p"); note.textContent = rc.note; note.style.color = "#667"; d.appendChild(note);
+  log.appendChild(d); d.scrollIntoView();
+}
+
+function passkeyButtons(options) {
+  const box = document.createElement("div"); box.className = "actions";
+  const ok = document.createElement("button"); ok.textContent = "Confirm with passkey";
+  const no = document.createElement("button"); no.className = "secondary"; no.textContent = "I don't have my device";
+  box.append(ok, no); log.appendChild(box); box.scrollIntoView();
+  ok.onclick = async () => {
+    ok.disabled = no.disabled = true;
+    let cred;
+    try { cred = await getPasskey(options); }
+    catch (e) { add("meta", `Passkey prompt cancelled (${e.name}).`); ok.disabled = no.disabled = false; return; }
+    try {
+      const v = await api("/api/auth/verify", { session_id: sessionId, credential: cred });
+      box.remove();
+      if (v.status === "verified") {
+        const done = await api("/api/actions/execute", { session_id: sessionId, token: v.token });
+        say(done);
+        if (done.result) add("meta", `New key issued for room ${done.result.room} (key id ${done.result.key_id}).`);
+      } else {
+        say(v);
+        if (v.status === "retry") passkeyButtons(v.auth_options);
+      }
+    } catch (e) { add("meta", `Error: ${e.message}`); box.remove(); sessionId = null; }
+  };
+  no.onclick = async () => { box.remove(); say(await api("/api/escalate", { session_id: sessionId })); };
+}
+
+document.getElementById("form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const input = document.getElementById("text"); const text = input.value.trim(); if (!text) return;
+  input.value = ""; add("msg me", text);
+  try {
+    const r = await api("/api/message", { text, session_id: sessionId });
+    sessionId = r.receipt ? null : r.session_id;
+    say(r);
+    if (r.required_auth === "passkey") passkeyButtons(r.auth_options);
+  } catch (e) {
+    if (e.message === "session_expired") { sessionId = null; add("meta", "Session expired; please send your request again."); }
+    else add("meta", `Error: ${e.message}`);
+  }
+};
+
+// Optional local speech input: records ~8 s, sends to our own server, audio is discarded after transcription.
+const mic = document.getElementById("mic");
+fetch("/api/status").then(r => r.json()).then(s => { mic.hidden = !s.speech_available; });
+mic.onclick = async () => {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const rec = new MediaRecorder(stream); const chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type: rec.mimeType }) });
+    chunks.length = 0;
+    if (r.ok) document.getElementById("text").value = (await r.json()).text;
+    mic.disabled = false; mic.textContent = "🎤";
+  };
+  mic.disabled = true; mic.textContent = "● rec"; rec.start(); setTimeout(() => rec.stop(), 8000);
+};
+
+add("msg bot", "Good evening. I'm the night concierge. How can I help you?");
+</script>
+</body>
+</html>

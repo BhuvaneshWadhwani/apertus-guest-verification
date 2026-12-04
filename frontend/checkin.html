@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Front desk (simulated)</title>
+<style>
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #1d2433; background: #f6f7f9; }
+  section { background: #fff; border: 1px solid #dde1e8; border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+  input { padding: .5rem; border: 1px solid #c8cdd6; border-radius: 8px; font: inherit; }
+  button { padding: .5rem .9rem; border: 0; border-radius: 8px; background: #2b5cd6; color: #fff; font: inherit; cursor: pointer; }
+  .out { font-size: .9rem; color: #445; margin-top: .5rem; white-space: pre-wrap; }
+  .warn { color: #8a5a00; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Front desk (simulated)</h1>
+<p class="warn">Assumption: the guest's identity was already verified in person at check-in. This page only binds a passkey
+  to the reservation. Synthetic enrollment codes: DEMO-1001, DEMO-1002, DEMO-1003 (single use; delete data/hotel.db to reset).</p>
+
+<section>
+  <h2>1. Enroll guest passkey</h2>
+  <input id="code" placeholder="Enrollment code" value="DEMO-1001">
+  <button id="enroll">Create passkey</button>
+  <div class="out" id="enrollOut"></div>
+</section>
+
+<section>
+  <h2>2. Checkout</h2>
+  <input id="res" placeholder="Reservation ID" value="RES-1001">
+  <button id="checkout">Check out &amp; revoke passkeys</button>
+  <div class="out" id="checkoutOut"></div>
+</section>
+
+<section>
+  <h2>Staff handoffs</h2>
+  <button id="handoffs">Refresh</button>
+  <div class="out" id="handoffOut"></div>
+</section>
+
+<p class="warn">If the server sets STAFF_TOKEN, enter it here: <input id="staff" type="password" size="12"></p>
+<p><a href="/">Guest concierge</a></p>
+
+<script src="/static/webauthn.js"></script>
+<script>
+const staff = () => ({ "X-Staff-Token": document.getElementById("staff").value });
+const show = (id, v) => document.getElementById(id).textContent = typeof v === "string" ? v : JSON.stringify(v, null, 2);
+
+document.getElementById("enroll").onclick = async () => {
+  try {
+    const { enrollment_id, options } = await api("/api/checkin/options", { enrollment_code: document.getElementById("code").value }, staff());
+    const credential = await createPasskey(options);
+    show("enrollOut", await api("/api/checkin/verify", { enrollment_id, credential }, staff()));
+  } catch (e) { show("enrollOut", `Error: ${e.message}`); }
+};
+document.getElementById("checkout").onclick = async () => {
+  try { show("checkoutOut", await api("/api/checkout", { reservation_id: document.getElementById("res").value }, staff())); }
+  catch (e) { show("checkoutOut", `Error: ${e.message}`); }
+};
+document.getElementById("handoffs").onclick = async () => {
+  const r = await fetch("/api/handoffs", { headers: staff() });
+  show("handoffOut", r.ok ? await r.json() : `Error: ${r.status}`);
+};
+</script>
+</body>
+</html>

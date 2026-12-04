@@ -1,0 +1,6 @@
+# Training-only dependencies. Not needed to run the app.
+transformers>=4.56
+peft>=0.13
+trl>=0.12
+datasets>=3.0
+accelerate>=1.0

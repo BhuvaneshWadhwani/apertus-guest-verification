@@ -1,0 +1,22 @@
+# Placeholder LoRA/PEFT configuration. Not used by the app; nothing trains automatically.
+# Copy to config.yaml and adjust once a fine-tuning run is justified (see README.md).
+
+base_model: swiss-ai/<apertus-1.5-8b-instruct>   # TODO: confirm the exact Hugging Face model ID and licence
+dataset: finetuning/examples.jsonl               # synthetic data only
+eval_dataset: data/synthetic/eval_requests.jsonl # held out; do not train on it
+output_dir: finetuning/outputs/                  # git-ignored
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj]
+
+training:
+  epochs: 3
+  learning_rate: 2.0e-4
+  batch_size: 8
+  max_seq_length: 1024
+  bf16: true
+
+push_to_hub: false   # set a private repo ID before pushing

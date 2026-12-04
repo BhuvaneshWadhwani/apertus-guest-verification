@@ -1,0 +1,18 @@
+# secrets
+token.txt
+.env
+
+# environments / caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# runtime data (synthetic, regenerated on start)
+data/*.db
+
+# generated audio (regenerate with scripts/generate_audio.py)
+assets/audio/**/*.mp3
+
+# fine-tuning outputs
+finetuning/outputs/

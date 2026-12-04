@@ -1,0 +1,6 @@
+[
+  {"id": "RES-1001", "room": "214", "check_in_days": -1, "check_out_days": 2, "enrollment_code": "DEMO-1001"},
+  {"id": "RES-1002", "room": "305", "check_in_days": 0, "check_out_days": 3, "enrollment_code": "DEMO-1002"},
+  {"id": "RES-1003", "room": "112", "check_in_days": -2, "check_out_days": 1, "enrollment_code": "DEMO-1003"},
+  {"id": "RES-0999", "room": "118", "check_in_days": -6, "check_out_days": -1, "enrollment_code": "DEMO-0999"}
+]

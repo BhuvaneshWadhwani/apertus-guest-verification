@@ -1,24 +1,24 @@
 """
-apertus.py: minimal client for Apertus v1.5 via the OpenAI-compatible Keera gateway.
+apertus.py: minimal client for Apertus v1.5 via any OpenAI-compatible endpoint
+(default: the Keera gateway).
 
-    from apertus import Apertus
+    from app.apertus import Apertus
     llm = Apertus()            # or Apertus("70b"), "8b-thinking", "70b-thinking", or a full model name
     print(llm.chat("Hi! Who are you?"))
 
 CLI:
-    python apertus.py --list-models
-    python apertus.py "question"
-    python apertus.py -m 70b "question"
+    python -m app.apertus --list-models
+    python -m app.apertus "question"
+    python -m app.apertus -m 70b "question"
 
-API key: first non-empty line of token.txt (next to this file); APERTUS_API_KEY overrides it.
-Optional env overrides: APERTUS_MODEL, APERTUS_BASE_URL.
+API key: APERTUS_API_KEY (env or .env), else the first non-empty line of token.txt in the repo root.
+Switching backends (e.g. a self-hosted or fine-tuned model behind vLLM/TGI/HF Inference Endpoints):
+set APERTUS_BASE_URL and APERTUS_MODEL; nothing else changes.
 """
 
 from __future__ import annotations
 
-import base64
 import json
-import mimetypes
 import os
 import re
 import sys
@@ -35,20 +35,22 @@ MODELS = {
     "8b-thinking": "apertus-v1-5-8b-thinking",    # reasoning, NO tool calls
     "70b-thinking": "apertus-v1-5-70b-thinking",  # reasoning, NO tool calls
 }
-TOKEN_FILE = Path(__file__).with_name("token.txt")
+TOKEN_FILE = Path(__file__).resolve().parent.parent / "token.txt"
 
 
-def _api_key() -> str:
+def api_key() -> str | None:
     key = os.getenv("APERTUS_API_KEY")
     if not key and TOKEN_FILE.exists():
         key = next((l.strip() for l in TOKEN_FILE.read_text(encoding="utf-8-sig").splitlines() if l.strip()), None)
-    if not key:
-        raise RuntimeError(f"Paste your API key into token.txt ({TOKEN_FILE})")
     return key
 
 
 class Apertus:
-    def __init__(self, model: str | None = None, temperature: float = 0.2, max_tokens: int = 1024):
+    def __init__(self, model: str | None = None, temperature: float = 0.2, max_tokens: int = 1024,
+                 timeout: float = 120, max_retries: int = 3):
+        key = api_key()
+        if not key:
+            raise RuntimeError(f"Set APERTUS_API_KEY or paste the key into {TOKEN_FILE}")
         model = model or os.getenv("APERTUS_MODEL") or "8b"
         self.model = MODELS.get(model, model)
         self.temperature = temperature
@@ -57,18 +59,20 @@ class Apertus:
         self.last_latency = None
         self.client = OpenAI(
             base_url=os.getenv("APERTUS_BASE_URL") or DEFAULT_BASE_URL,
-            api_key=_api_key(),
-            timeout=120,
-            max_retries=3,
+            api_key=key,
+            timeout=timeout,
+            max_retries=max_retries,
         )
 
     def list_models(self) -> list[str]:
         return [m.id for m in self.client.models.list().data]
 
-    def chat(self, prompt: str | list[dict], system: str | None = None, images=None,
-             json_mode: bool = False, **kwargs: Any) -> str:
-        """prompt: a string or a list of OpenAI-style messages. images: file paths or URLs."""
-        messages = prompt if isinstance(prompt, list) else _build_messages(prompt, system, images)
+    def chat(self, prompt: str | list[dict], system: str | None = None, json_mode: bool = False, **kwargs: Any) -> str:
+        """prompt: a string or a list of OpenAI-style messages."""
+        if isinstance(prompt, list):
+            messages = prompt
+        else:
+            messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
         return self.complete(messages, json_mode=json_mode, **kwargs).content or ""
 
     def complete(self, messages: list[dict], json_mode: bool = False, **kwargs: Any):
@@ -96,33 +100,6 @@ class Apertus:
         self.last_latency = time.time() - t0
         return resp.choices[0].message
 
-    def extract_json(self, text: str, schema_hint: str, instructions: str = "", images=None) -> dict:
-        system = (
-            "You are a precise information-extraction engine. Return ONLY a JSON object, "
-            "no prose, no markdown fences. Use null when a field is missing. Never invent values.\n"
-            f"Target schema: {schema_hint}\n{instructions}"
-        )
-        return parse_json_loose(self.chat(text, system=system, images=images, json_mode=True, temperature=0.0))
-
-
-def _build_messages(prompt: str, system: str | None, images) -> list[dict]:
-    messages: list[dict] = [{"role": "system", "content": system}] if system else []
-    if images:
-        parts = [{"type": "text", "text": prompt}]
-        parts += [{"type": "image_url", "image_url": {"url": _image_to_url(i)}} for i in images]
-        messages.append({"role": "user", "content": parts})
-    else:
-        messages.append({"role": "user", "content": prompt})
-    return messages
-
-
-def _image_to_url(img: str | Path) -> str:
-    s = str(img)
-    if s.startswith(("http://", "https://", "data:")):
-        return s
-    mime = mimetypes.guess_type(s)[0] or "image/png"
-    return f"data:{mime};base64," + base64.b64encode(Path(s).read_bytes()).decode()
-
 
 def parse_json_loose(raw: str) -> dict:
     """Parse JSON even if wrapped in ```json fences or surrounded by text."""
@@ -137,6 +114,9 @@ def parse_json_loose(raw: str) -> dict:
 
 
 if __name__ == "__main__":
+    from dotenv import load_dotenv
+
+    load_dotenv()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
