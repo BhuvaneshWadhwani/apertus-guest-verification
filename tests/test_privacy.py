@@ -30,7 +30,7 @@ def test_only_redacted_text_reaches_apertus(client, monkeypatch):
     def fake(system, user, max_tokens=120):
         sent.append(system + user)
         return json.dumps({"intent": "room_key_reset", "language": "en", "suggested_verification": "passkey",
-                           "response_id": "REQUEST_PASSKEY"}), 40, 20, 0.01
+                           "response_id": "REQUEST_CREDENTIAL"}), 40, 20, 0.01
     monkeypatch.setattr(router, "call_llm", fake)
     r = client.post("/api/message", json={"text": PII_TEXT}).json()
     assert len(sent) == 1
@@ -45,7 +45,7 @@ def test_receipt_reports_external_transmission(client, guest, monkeypatch):
     monkeypatch.setattr(router, "llm_available", lambda: True)
     monkeypatch.setattr(router, "call_llm", lambda *a, **k: (json.dumps(
         {"intent": "room_key_reset", "language": "en", "suggested_verification": "passkey",
-         "response_id": "REQUEST_PASSKEY"}), 40, 20, 0.01))
+         "response_id": "REQUEST_CREDENTIAL"}), 40, 20, 0.01))
     r = client.post("/api/message", json={"text": "My key is broken, email me at a@b.ch"}).json()
     v = client.post("/api/auth/verify", json={"session_id": r["session_id"],
                                               "credential": guest.assertion(r["auth_options"])}).json()

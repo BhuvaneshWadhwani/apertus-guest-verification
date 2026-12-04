@@ -10,6 +10,9 @@ import re
 
 # Order matters: more specific patterns first.
 PATTERNS: list[tuple[str, re.Pattern]] = [
+    # recovery-card code (XXXX-XXXX-XXXX with letters and digits) typed into the chat by mistake
+    ("recovery_code", re.compile(
+        r"\b(?=[0-9A-Z-]*\d)(?=[0-9A-Z-]*[A-Z])[0-9A-Z]{4}-?[0-9A-Z]{4}-?[0-9A-Z]{4}\b", re.I)),
     ("email", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b")),
     ("payment_card", re.compile(r"\b(?:\d[ -]?){13,19}\b")),
@@ -19,6 +22,8 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
     ("room_number", re.compile(
         r"\b(?:room|zimmer|chambre|camera|stanza|zi\.?|nr\.?|no\.?|#)\s*(?:number|nummer|numéro|numero)?\s*\d{2,4}\b",
         re.I)),
+    # any remaining standalone 4-6 digit number could be a PIN
+    ("pin", re.compile(r"(?<![\w.,/-])\d{4,6}(?!\w|[.,/-]\d)")),
     ("name", re.compile(
         r"\b(?i:my name is|i am|i'm|this is|ich heisse|ich heiße|ich bin|mein name ist|je m'appelle|je suis|"
         r"mi chiamo|sono)\s+((?:[A-ZÄÖÜÉÈÀ][\w'-]+)(?:\s+[A-ZÄÖÜÉÈÀ][\w'-]+)*)")),

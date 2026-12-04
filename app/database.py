@@ -1,7 +1,8 @@
-"""SQLite store for synthetic reservations and *public* passkey credentials.
+"""SQLite store for synthetic reservations and guest credentials.
 
 No names, documents or private keys are stored. A reservation is a room and a date range;
-a credential is a public key bound to one reservation until checkout.
+a credential is a passkey public key, or a recovery card (keyed hash of the code + Argon2id
+hash of the PIN), bound to one reservation until checkout.
 """
 
 import hashlib
@@ -23,7 +24,12 @@ CREATE TABLE IF NOT EXISTS reservations (
     check_in TEXT NOT NULL,
     check_out TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',          -- active | checked_out
-    enrollment_code_hash TEXT                        -- one-time code handed out at the front desk
+    enrollment_code_hash TEXT,                       -- one-time code handed out at the front desk
+    recovery_code_hash TEXT,                         -- HMAC-SHA256 of the printed recovery code (single use)
+    pin_hash TEXT,                                   -- Argon2id(HMAC(secret, PIN)), "salt$hash"
+    recovery_failed INTEGER NOT NULL DEFAULT 0,      -- wrong PINs since the last lockout
+    recovery_lockouts INTEGER NOT NULL DEFAULT 0,    -- lockouts so far (progressive cooldown)
+    recovery_locked_until TEXT                       -- ISO time; card refused until then
 );
 CREATE TABLE IF NOT EXISTS credentials (
     credential_id TEXT PRIMARY KEY,                  -- base64url
@@ -59,8 +65,32 @@ def init(path: str | None = None, seed: bool = True) -> None:
     _conn = sqlite3.connect(path, check_same_thread=False)
     _conn.row_factory = sqlite3.Row
     _conn.executescript(SCHEMA)
+    _migrate()
     if seed and not q("SELECT 1 FROM reservations LIMIT 1"):
         seed_synthetic()
+
+
+# Columns added after the first release; ALTER TABLE keeps existing data/hotel.db files working.
+_RECOVERY_COLUMNS = {
+    "recovery_code_hash": "TEXT", "pin_hash": "TEXT", "recovery_failed": "INTEGER NOT NULL DEFAULT 0",
+    "recovery_lockouts": "INTEGER NOT NULL DEFAULT 0", "recovery_locked_until": "TEXT",
+}
+
+
+def _migrate() -> None:
+    have = {r["name"] for r in _conn.execute("PRAGMA table_info(reservations)")}
+    for col, decl in _RECOVERY_COLUMNS.items():
+        if col not in have:
+            _conn.execute(f"ALTER TABLE reservations ADD COLUMN {col} {decl}")
+    _conn.commit()
+
+
+def execute(sql: str, params: tuple = ()) -> int:
+    """Run one write statement atomically; returns the number of rows changed."""
+    with _lock:
+        n = _conn.execute(sql, params).rowcount
+        _conn.commit()
+        return n
 
 
 def q(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
@@ -123,9 +153,53 @@ def update_sign_count(credential_id: str, sign_count: int) -> None:
     q("UPDATE credentials SET sign_count = ? WHERE credential_id = ?", (sign_count, credential_id))
 
 
+# ---------------------------------------------------------------- recovery card + PIN
+
+def set_recovery(reservation_id: str, code_hash: str, pin_hash: str) -> None:
+    """Store a (new) recovery card. Replaces any previous card and resets its counters."""
+    execute("UPDATE reservations SET recovery_code_hash = ?, pin_hash = ?, recovery_failed = 0, "
+            "recovery_lockouts = 0, recovery_locked_until = NULL WHERE id = ?", (code_hash, pin_hash, reservation_id))
+
+
+def reservation_by_recovery_hash(code_hash: str):
+    rows = q("SELECT * FROM reservations WHERE recovery_code_hash = ?", (code_hash,))
+    return rows[0] if rows else None
+
+
+def recovery_failed(reservation_id: str, max_failed: int, lockout: int, lockout_max: int) -> None:
+    """Count one wrong PIN. At `max_failed` the card is locked for lockout * 2^(previous lockouts) s.
+    Stored in the database, so starting a new chat session does not reset it."""
+    with _lock:
+        row = _conn.execute("SELECT recovery_failed, recovery_lockouts FROM reservations WHERE id = ?",
+                            (reservation_id,)).fetchone()
+        failed, lockouts = row["recovery_failed"] + 1, row["recovery_lockouts"]
+        if failed >= max_failed:
+            until = utcnow() + timedelta(seconds=min(lockout * 2 ** lockouts, lockout_max))
+            _conn.execute("UPDATE reservations SET recovery_failed = 0, recovery_lockouts = ?, "
+                          "recovery_locked_until = ? WHERE id = ?", (lockouts + 1, until.isoformat(), reservation_id))
+        else:
+            _conn.execute("UPDATE reservations SET recovery_failed = ? WHERE id = ?", (failed, reservation_id))
+        _conn.commit()
+
+
+def recovery_locked(res) -> bool:
+    return bool(res["recovery_locked_until"]) and utcnow() < datetime.fromisoformat(res["recovery_locked_until"])
+
+
+def consume_recovery(reservation_id: str, code_hash: str) -> bool:
+    """Single use: clear the card only if it is still the same one. Exactly one caller can win."""
+    return execute("UPDATE reservations SET recovery_code_hash = NULL, pin_hash = NULL, recovery_failed = 0, "
+                   "recovery_lockouts = 0, recovery_locked_until = NULL WHERE id = ? AND recovery_code_hash = ?",
+                   (reservation_id, code_hash)) == 1
+
+
+# ---------------------------------------------------------------- checkout and audit
+
 def checkout(reservation_id: str) -> int:
-    """Checkout revokes every credential of the reservation. Returns the number revoked."""
-    q("UPDATE reservations SET status = 'checked_out' WHERE id = ?", (reservation_id,))
+    """Checkout revokes every credential of the reservation (passkeys and recovery card).
+    Returns the number of passkeys revoked."""
+    q("UPDATE reservations SET status = 'checked_out', recovery_code_hash = NULL, pin_hash = NULL WHERE id = ?",
+      (reservation_id,))
     n = q("SELECT COUNT(*) AS n FROM credentials WHERE reservation_id = ? AND revoked = 0", (reservation_id,))[0]["n"]
     q("UPDATE credentials SET revoked = 1 WHERE reservation_id = ?", (reservation_id,))
     return n

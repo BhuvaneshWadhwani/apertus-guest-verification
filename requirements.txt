@@ -3,6 +3,7 @@ fastapi>=0.110
 uvicorn>=0.29
 openai>=1.50          # Apertus client (OpenAI-compatible API)
 webauthn>=2.0         # passkey verification (py_webauthn); no custom crypto
+argon2-cffi>=23       # Argon2id hashing of recovery-card PINs
 python-dotenv>=1.0
 httpx>=0.27           # FastAPI TestClient and the optional ElevenLabs script
 

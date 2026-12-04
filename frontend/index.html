@@ -24,6 +24,20 @@
   .receipt dt { font-weight: 600; margin-top: .3rem; }
   .receipt dd { margin: 0 0 0 .8rem; }
   footer { margin-top: 1.5rem; font-size: .8rem; color: #889; }
+  /* credential choice: large, high-contrast targets (elderly guests, lobby kiosk) */
+  .big { display: flex; flex-direction: column; gap: .6rem; width: 100%; }
+  .big button { min-height: 56px; font-size: 1.25rem; font-weight: 600; border-radius: 12px; }
+  .big button.secondary { background: #fff; color: #1d2433; border: 2px solid #1d2433; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #f0a500; outline-offset: 2px; }
+  .card { background: #fff; border: 2px solid #1d2433; border-radius: 12px; padding: 1rem; display: grid; gap: .8rem; }
+  .card label { font-size: 1.15rem; font-weight: 600; display: grid; gap: .3rem; }
+  .card .hint { font-weight: 400; font-size: .95rem; color: #445; }
+  .card input { font: 600 1.6rem/1.2 ui-monospace, Consolas, monospace; letter-spacing: .12em; padding: .6rem;
+                border: 2px solid #1d2433; border-radius: 10px; text-transform: uppercase; }
+  .card input.pin { width: 7ch; letter-spacing: .4em; }
+  .status { font-size: 1.1rem; font-weight: 600; color: #8a1c1c; min-height: 1.4em; }
+  body.kiosk { font-size: 20px; max-width: 760px; }
+  body.kiosk .msg { font-size: 1.2rem; }
 </style>
 </head>
 <body>
@@ -38,7 +52,7 @@
   <button>Send</button>
 </form>
 
-<footer>Front desk: <a href="/checkin">check-in / passkey enrollment</a> · <a href="/api/status">status &amp; metrics</a></footer>
+<footer>Front desk: <a href="/checkin">check-in / passkey + recovery card</a> · <a href="/?kiosk=1">lobby kiosk mode</a> · <a href="/api/status">status &amp; metrics</a></footer>
 
 <script src="/static/webauthn.js"></script>
 <script>
@@ -75,30 +89,70 @@ function showReceipt(rc) {
   log.appendChild(d); d.scrollIntoView();
 }
 
-function passkeyButtons(options) {
-  const box = document.createElement("div"); box.className = "actions";
-  const ok = document.createElement("button"); ok.textContent = "Confirm with passkey";
-  const no = document.createElement("button"); no.className = "secondary"; no.textContent = "I don't have my device";
-  box.append(ok, no); log.appendChild(box); box.scrollIntoView();
-  ok.onclick = async () => {
-    ok.disabled = no.disabled = true;
+async function finishVerified(v) {
+  const done = await api("/api/actions/execute", { session_id: sessionId, token: v.token });
+  say(done);
+  if (done.result) add("meta", `New key issued for room ${done.result.room} (key id ${done.result.key_id}).`);
+}
+
+// After a verification attempt: success -> execute; retry -> offer the same choice again; else final message.
+async function handleVerify(v, methods) {
+  if (v.status === "verified") return finishVerified(v);
+  say(v);
+  if (v.status === "retry") credentialChoice(methods, v.auth_options);
+}
+
+// The security engine (server) decides which methods are allowed; we only show those.
+function credentialChoice(methods, options) {
+  const box = document.createElement("div"); box.className = "big"; box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "How would you like to confirm?");
+  const btn = (label, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+                                    if (cls) b.className = cls; b.onclick = fn; box.appendChild(b); return b; };
+  const lock = (v) => box.querySelectorAll("button").forEach(b => b.disabled = v);
+
+  if (methods.includes("passkey")) btn("Use my passkey (phone)", "", async () => {
+    lock(true);
     let cred;
     try { cred = await getPasskey(options); }
-    catch (e) { add("meta", `Passkey prompt cancelled (${e.name}).`); ok.disabled = no.disabled = false; return; }
-    try {
-      const v = await api("/api/auth/verify", { session_id: sessionId, credential: cred });
-      box.remove();
-      if (v.status === "verified") {
-        const done = await api("/api/actions/execute", { session_id: sessionId, token: v.token });
-        say(done);
-        if (done.result) add("meta", `New key issued for room ${done.result.room} (key id ${done.result.key_id}).`);
-      } else {
-        say(v);
-        if (v.status === "retry") passkeyButtons(v.auth_options);
-      }
-    } catch (e) { add("meta", `Error: ${e.message}`); box.remove(); sessionId = null; }
+    catch (e) { add("meta", `Passkey prompt cancelled (${e.name}).`); lock(false); return; }
+    try { box.remove(); await handleVerify(await api("/api/auth/verify", { session_id: sessionId, credential: cred }), methods); }
+    catch (e) { add("meta", `Error: ${e.message}`); sessionId = null; }
+  });
+  if (methods.includes("recovery_code")) btn("Use my recovery card", methods.includes("passkey") ? "secondary" : "",
+                                             () => { box.remove(); recoveryForm(methods); });
+  btn("I need staff", "secondary", async () => { box.remove(); say(await api("/api/escalate", { session_id: sessionId })); });
+  log.appendChild(box); box.scrollIntoView(); box.querySelector("button").focus();
+}
+
+// Recovery card + PIN. Nothing typed here goes into the chat, the model or speech services.
+function recoveryForm(methods) {
+  const f = document.createElement("form"); f.className = "card"; f.autocomplete = "off";
+  f.innerHTML = `
+    <label>Code on your recovery card <span class="hint">Letters and numbers, e.g. K7QM-4XR2-PH9D</span>
+      <input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" required></label>
+    <label>Your 4-digit PIN <span class="hint">The PIN you chose at check-in</span>
+      <input name="pin" class="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4"
+             autocomplete="off" required></label>
+    <div class="status" aria-live="assertive"></div>
+    <div class="big"><button>Confirm</button><button type="button" class="secondary">Back</button></div>`;
+  const code = f.elements.code, pin = f.elements.pin, status = f.querySelector(".status");
+  code.oninput = () => {  // add dashes automatically: XXXX-XXXX-XXXX
+    const raw = code.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 12);
+    code.value = raw.match(/.{1,4}/g)?.join("-") ?? "";
   };
-  no.onclick = async () => { box.remove(); say(await api("/api/escalate", { session_id: sessionId })); };
+  pin.oninput = () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 4); };
+  f.querySelector("button.secondary").onclick = () => { f.remove(); credentialChoice(methods); };
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!/^\d{4}$/.test(pin.value)) { status.textContent = "Please enter your 4-digit PIN."; pin.focus(); return; }
+    f.querySelectorAll("button, input").forEach(e => e.disabled = true);
+    try {
+      const v = await api("/api/auth/recovery", { session_id: sessionId, code: code.value, pin: pin.value });
+      pin.value = code.value = "";
+      f.remove(); await handleVerify(v, methods);
+    } catch (e) { f.remove(); add("meta", `Error: ${e.message}`); sessionId = null; }
+  };
+  log.appendChild(f); f.scrollIntoView(); code.focus();
 }
 
 document.getElementById("form").onsubmit = async (ev) => {
@@ -109,7 +163,7 @@ document.getElementById("form").onsubmit = async (ev) => {
     const r = await api("/api/message", { text, session_id: sessionId });
     sessionId = r.receipt ? null : r.session_id;
     say(r);
-    if (r.required_auth === "passkey") passkeyButtons(r.auth_options);
+    if (r.required_auth === "credential") credentialChoice(r.methods, r.auth_options);
   } catch (e) {
     if (e.message === "session_expired") { sessionId = null; add("meta", "Session expired; please send your request again."); }
     else add("meta", `Error: ${e.message}`);
@@ -133,6 +187,7 @@ mic.onclick = async () => {
   mic.disabled = true; mic.textContent = "● rec"; rec.start(); setTimeout(() => rec.stop(), 8000);
 };
 
+if (new URLSearchParams(location.search).has("kiosk")) document.body.classList.add("kiosk");
 add("msg bot", "Good evening. I'm the night concierge. How can I help you?");
 </script>
 </body>

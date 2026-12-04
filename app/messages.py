@@ -12,15 +12,26 @@ RESPONSES: dict[str, dict[str, str]] = {
         "fr": "Bonsoir. Je suis le concierge de nuit. Comment puis-je vous aider ?",
         "it": "Buonasera. Sono il concierge notturno. Come posso aiutarla?",
     },
-    "REQUEST_PASSKEY": {
-        "en": "I can issue a new room key. Please confirm with the passkey you set up at check-in. "
-              "I don't need your name or room number.",
+    "REQUEST_CREDENTIAL": {
+        "en": "I can issue a new room key. Please confirm with the passkey you set up at check-in, "
+              "or use your recovery card and PIN. I don't need your name or room number.",
         "de": "Ich kann Ihnen einen neuen Zimmerschlüssel ausstellen. Bitte bestätigen Sie mit dem Passkey "
-              "vom Check-in. Name oder Zimmernummer brauche ich nicht.",
+              "vom Check-in oder mit Ihrer Notfallkarte und PIN. Name oder Zimmernummer brauche ich nicht.",
         "fr": "Je peux émettre une nouvelle clé. Veuillez confirmer avec la clé d'accès (passkey) créée à "
-              "l'enregistrement. Je n'ai pas besoin de votre nom ni de votre numéro de chambre.",
-        "it": "Posso emettere una nuova chiave. Confermi con la passkey creata al check-in. "
-              "Non mi servono il suo nome né il numero della camera.",
+              "l'enregistrement, ou avec votre carte de secours et votre code PIN. Je n'ai pas besoin de votre "
+              "nom ni de votre numéro de chambre.",
+        "it": "Posso emettere una nuova chiave. Confermi con la passkey creata al check-in, oppure con la "
+              "tessera di emergenza e il PIN. Non mi servono il suo nome né il numero della camera.",
+    },
+    "REQUEST_RECOVERY_CARD": {
+        "en": "No problem. You can use the recovery card you received at check-in: enter the code printed "
+              "on it and your 4-digit PIN. If you don't have the card, please ask for staff.",
+        "de": "Kein Problem. Sie können die Notfallkarte vom Check-in verwenden: Geben Sie den aufgedruckten "
+              "Code und Ihre 4-stellige PIN ein. Ohne Karte wenden Sie sich bitte an das Personal.",
+        "fr": "Pas de problème. Utilisez la carte de secours reçue à l'enregistrement : saisissez le code "
+              "imprimé et votre code PIN à 4 chiffres. Sans la carte, veuillez demander le personnel.",
+        "it": "Nessun problema. Può usare la tessera di emergenza ricevuta al check-in: inserisca il codice "
+              "stampato e il PIN a 4 cifre. Se non ha la tessera, chieda al personale.",
     },
     "PRIVACY_INFO": {
         "en": "I only use what is needed for your request. Your passkey stays on your device, "
@@ -39,16 +50,20 @@ RESPONSES: dict[str, dict[str, str]] = {
         "it": "Grazie, verifica completata. La nuova chiave è attiva e quella vecchia non funziona più.",
     },
     "RETRY": {
-        "en": "That didn't work. Please try again with the passkey from check-in.",
-        "de": "Das hat nicht geklappt. Bitte versuchen Sie es erneut mit dem Passkey vom Check-in.",
-        "fr": "Cela n'a pas fonctionné. Veuillez réessayer avec la passkey de l'enregistrement.",
-        "it": "Non ha funzionato. Riprovi con la passkey del check-in.",
+        "en": "That didn't work. Please try again, or ask for staff.",
+        "de": "Das hat nicht geklappt. Bitte versuchen Sie es erneut oder wenden Sie sich an das Personal.",
+        "fr": "Cela n'a pas fonctionné. Veuillez réessayer ou demander le personnel.",
+        "it": "Non ha funzionato. Riprovi oppure chieda al personale.",
     },
     "ESCALATE": {
-        "en": "I'll connect you with our staff. They can verify you in person and set up a new passkey.",
-        "de": "Ich verbinde Sie mit unserem Personal. Dort kann man Sie persönlich verifizieren und einen neuen Passkey einrichten.",
-        "fr": "Je vous mets en relation avec notre personnel, qui pourra vous vérifier en personne et créer une nouvelle passkey.",
-        "it": "La metto in contatto con il personale, che potrà verificarla di persona e creare una nuova passkey.",
+        "en": "I'll pass your request to our staff. They will verify you in person and can give you a new key "
+              "and a new recovery card.",
+        "de": "Ich gebe Ihre Anfrage an unser Personal weiter. Dort werden Sie persönlich verifiziert und erhalten "
+              "einen neuen Schlüssel und eine neue Notfallkarte.",
+        "fr": "Je transmets votre demande à notre personnel, qui vous vérifiera en personne et pourra vous remettre "
+              "une nouvelle clé et une nouvelle carte de secours.",
+        "it": "Inoltro la sua richiesta al personale, che la verificherà di persona e potrà darle una nuova chiave "
+              "e una nuova tessera di emergenza.",
     },
     "DENIED": {
         "en": "I can't do that. Access can only be restored for your own reservation after verification.",

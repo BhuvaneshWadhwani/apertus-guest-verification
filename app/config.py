@@ -1,6 +1,8 @@
 """All runtime settings, read from environment variables (or a .env file)."""
 
 import os
+import secrets
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -28,6 +30,28 @@ TOKEN_TTL = int(os.getenv("TOKEN_TTL", "60"))
 MAX_FAILED_ATTEMPTS = int(os.getenv("MAX_FAILED_ATTEMPTS", "3"))  # per session, then escalate
 RATE_LIMIT = int(os.getenv("RATE_LIMIT", "10"))                   # verification attempts per client ...
 RATE_WINDOW = int(os.getenv("RATE_WINDOW", "600"))                # ... per window (s)
+
+# Recovery card + PIN (backup for guests without a smartphone)
+RECOVERY_MAX_FAILED = int(os.getenv("RECOVERY_MAX_FAILED", "3"))      # wrong PINs per card, then lockout
+RECOVERY_LOCKOUT = int(os.getenv("RECOVERY_LOCKOUT", "900"))          # first lockout (s); doubles each time
+RECOVERY_LOCKOUT_MAX = int(os.getenv("RECOVERY_LOCKOUT_MAX", "86400"))  # cap (s)
+
+
+def _auth_secret() -> bytes:
+    """Server-side secret (pepper) for recovery-code and PIN hashes. Set AUTH_SECRET in production;
+    for local demos a random one is created once in data/auth_secret so restarts keep cards valid."""
+    if os.getenv("AUTH_SECRET"):
+        return os.environ["AUTH_SECRET"].encode()
+    path = ROOT / "data" / "auth_secret"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_hex(32), encoding="utf-8")
+        print("warning: AUTH_SECRET not set; generated data/auth_secret (set AUTH_SECRET in production)",
+              file=sys.stderr)
+    return path.read_text(encoding="utf-8").strip().encode()
+
+
+AUTH_SECRET = _auth_secret()
 
 # Optional: if set, front-desk endpoints (enrollment, checkout) require header X-Staff-Token.
 STAFF_TOKEN = os.getenv("STAFF_TOKEN", "")

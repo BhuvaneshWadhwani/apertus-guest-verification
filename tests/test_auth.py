@@ -16,7 +16,7 @@ def _flip_last_byte(b64u: str) -> str:
 
 def test_valid_registered_guest_gets_new_key(client, guest):
     r = start_key_reset(client)
-    assert r["required_auth"] == "passkey" and r["response_id"] == "REQUEST_PASSKEY"
+    assert r["required_auth"] == "credential" and r["response_id"] == "REQUEST_CREDENTIAL"
     v = client.post("/api/auth/verify", json={"session_id": r["session_id"],
                                               "credential": guest.assertion(r["auth_options"])}).json()
     assert v["status"] == "verified" and v["action"] == "reissue_room_key"

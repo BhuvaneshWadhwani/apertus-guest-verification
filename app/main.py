@@ -1,7 +1,9 @@
 """FastAPI app: the end-to-end verification pipeline.
 
-Guest flow:   POST /api/message -> POST /api/auth/verify -> POST /api/actions/execute
-Front desk:   POST /api/checkin/options -> POST /api/checkin/verify ; POST /api/checkout
+Guest flow:   POST /api/message -> POST /api/auth/verify (passkey) or /api/auth/recovery (card + PIN)
+              -> POST /api/actions/execute
+Front desk:   POST /api/checkin/options -> POST /api/checkin/verify ; POST /api/checkin/recovery ;
+              POST /api/checkout
 """
 
 import os
@@ -46,6 +48,11 @@ class VerifyIn(SessionIn):
     credential: dict
 
 
+class RecoveryIn(SessionIn):
+    code: str = Field(min_length=1, max_length=20)   # never logged, never sent to any model
+    pin: str = Field(pattern=r"^\d{4}$")
+
+
 class ExecuteIn(SessionIn):
     token: str
 
@@ -61,6 +68,11 @@ class EnrollFinishIn(BaseModel):
 
 class CheckoutIn(BaseModel):
     reservation_id: str
+
+
+class RecoveryIssueIn(BaseModel):
+    reservation_id: str
+    pin: str = Field(max_length=10)
 
 
 # ---------------------------------------------------------------- helpers
@@ -138,8 +150,10 @@ def message(body: MessageIn):
            **_say(session, req.response_id)}
     out["llm_calls"] = session.get("llm_calls", 0) - calls_before
 
-    if req.auth == "passkey":
-        out["auth_options"] = auth.authentication_options(session)
+    if req.auth == "credential":
+        out["methods"] = list(req.methods)
+        if policy.allows(req, "passkey"):
+            out["auth_options"] = auth.authentication_options(session)
     elif req.auth == "staff":
         out.update(_escalate(sid, session, r["intent"]))
     elif req.auth == "deny":
@@ -148,11 +162,40 @@ def message(body: MessageIn):
     return out
 
 
+def _requirement(session: dict, method: str) -> policy.Requirement:
+    """The security engine decides, per session intent, whether this method may be used."""
+    req = policy.decide(session.get("intent"))
+    if not policy.allows(req, method):
+        raise HTTPException(400, "method_not_allowed")
+    return req
+
+
+def _auth_failed(sid: str, session: dict, code: str, method: str) -> dict:
+    """Shared failure path for every credential: audit, count, retry or escalate."""
+    log_event(session, "auth", method=method, ok=False)
+    _audit(session, None, "verify", f"failed:{code}")
+    session["failed_attempts"] += 1
+    if code not in auth.RETRYABLE or session["failed_attempts"] >= config.MAX_FAILED_ATTEMPTS:
+        return _escalate(sid, session, code) | {"reason": code}
+    out = {"status": "retry", "reason": code, **_say(session, "RETRY")}
+    if policy.allows(policy.decide(session.get("intent")), "passkey"):
+        out["auth_options"] = auth.authentication_options(session)
+    return out
+
+
+def _auth_ok(sid: str, session: dict, reservation, method: str, processed: list[str], retained: str) -> dict:
+    """Shared success path: one single-use token for the action the policy chose."""
+    log_event(session, "auth", method=method, ok=True)
+    log_event(session, "processed", categories=processed + ["reservation validity"])
+    log_event(session, "retained", items=[retained])
+    token = auth.issue_token(sid, session, reservation["id"], session["action"])
+    return {"status": "verified", "token": token, "action": session["action"]}
+
+
 @app.post("/api/auth/options")
 def auth_options(body: SessionIn):
     session = _get_session(body.session_id)
-    if session.get("auth") != "passkey":
-        raise HTTPException(400, "no_passkey_step")
+    _requirement(session, "passkey")
     return {"auth_options": auth.authentication_options(session)}
 
 
@@ -160,29 +203,38 @@ def auth_options(body: SessionIn):
 def auth_verify(body: VerifyIn, request: Request):
     sid = body.session_id
     session = _get_session(sid)
-    if session.get("auth") != "passkey":
-        raise HTTPException(400, "no_passkey_step")
+    _requirement(session, "passkey")
+    method = "passkey (WebAuthn)"
     try:
         auth.check_rate(request.client.host if request.client else "unknown")
         reservation = auth.verify_assertion(session, body.credential)
     except auth.AuthError as e:
         if "challenge" not in session:  # consumed by this attempt
             log_event(session, "deleted", item="authentication challenge (single use)")
-        log_event(session, "auth", method="passkey (WebAuthn)", ok=False)
-        _audit(session, None, "verify", f"failed:{e.code}")
-        session["failed_attempts"] += 1
-        if e.code not in auth.RETRYABLE or session["failed_attempts"] >= config.MAX_FAILED_ATTEMPTS:
-            return _escalate(sid, session, e.code) | {"reason": e.code}
-        return {"status": "retry", "reason": e.code, **_say(session, "RETRY"),
-                "auth_options": auth.authentication_options(session)}
+        return _auth_failed(sid, session, e.code, method)
 
     log_event(session, "deleted", item="authentication challenge (single use)")
-    log_event(session, "auth", method="passkey (WebAuthn)", ok=True)
-    log_event(session, "processed", categories=["passkey signature (no biometrics leave the device)",
-                                                "reservation validity"])
-    log_event(session, "retained", items=["passkey public key and signature counter (until checkout)"])
-    token = auth.issue_token(sid, session, reservation["id"], session["action"])
-    return {"status": "verified", "token": token, "action": session["action"]}
+    return _auth_ok(sid, session, reservation, method, ["passkey signature (no biometrics leave the device)"],
+                    "passkey public key and signature counter (until checkout)")
+
+
+@app.post("/api/auth/recovery")
+def auth_recovery(body: RecoveryIn, request: Request):
+    """Backup credential: printed recovery code + PIN. Every failure gives the same generic answer."""
+    sid = body.session_id
+    session = _get_session(sid)
+    _requirement(session, "recovery_code")
+    method = "recovery card + PIN"
+    try:
+        auth.check_rate(request.client.host if request.client else "unknown")
+        reservation = auth.verify_recovery(body.code, body.pin)
+        if not database.consume_recovery(reservation["id"], auth.code_hash(body.code)):  # single use, atomic
+            raise auth.AuthError("auth_failed")
+    except auth.AuthError as e:
+        return _auth_failed(sid, session, e.code, method)
+    log_event(session, "deleted", item="recovery code (single use, invalidated)")
+    return _auth_ok(sid, session, reservation, method, ["recovery code and PIN (checked against hashes only)"],
+                    "nothing new (recovery card invalidated; ask the desk for a new one)")
 
 
 ACTIONS = {
@@ -236,6 +288,22 @@ def checkin_verify(body: EnrollFinishIn):
         raise HTTPException(400, e.code)
     database.audit(rid, "enroll_passkey", "success")
     return {"status": "enrolled", "reservation_id": rid, "room": database.get_reservation(rid)["room"]}
+
+
+@app.post("/api/checkin/recovery", dependencies=[Depends(require_staff)])
+def checkin_recovery(body: RecoveryIssueIn):
+    """Issue (or re-issue) a printed recovery card. The guest chooses the PIN at the desk.
+    The plain code is returned exactly once, for printing; only hashes are stored."""
+    res = database.get_reservation(body.reservation_id)
+    if not database.reservation_is_active(res):
+        raise HTTPException(404, "unknown_or_inactive_reservation")
+    problem = auth.pin_problem(body.pin, res["room"])
+    if problem:
+        raise HTTPException(400, problem)
+    code = auth.new_recovery_code()
+    database.set_recovery(res["id"], auth.code_hash(code), auth.hash_pin(body.pin))
+    database.audit(res["id"], "issue_recovery_card", "success")
+    return {"status": "issued", "reservation_id": res["id"], "room": res["room"], "recovery_code": code}
 
 
 @app.post("/api/checkout", dependencies=[Depends(require_staff)])

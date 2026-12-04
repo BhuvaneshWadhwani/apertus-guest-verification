@@ -16,3 +16,6 @@ assets/audio/**/*.mp3
 
 # fine-tuning outputs
 finetuning/outputs/
+
+# server-side pepper for recovery codes / PINs (generated locally if AUTH_SECRET is unset)
+data/auth_secret
