@@ -141,8 +141,9 @@ earlier hand-over to staff, never access.
 - [x] Accessible guest UI: large high-contrast buttons, Apertus' chosen method first, masked numeric PIN, `?kiosk=1` lobby mode; printable card at the desk
 - [x] Regex privacy filter + allowlisted, length-capped external payload; privacy receipt from logged session events
 - [x] Fixed texts in en/de/fr/it as fallback; other languages translated once by Apertus from the static template (cached)
-- [x] Tests (101, offline with a scripted Apertus) and an evaluation script with live measurements, incl. base vs fine-tuned comparison
-- [x] Fine-tuning prepared: synthetic orchestration conversations, checked dataset build, LoRA/PEFT training script (no training run)
+- [x] Tests (108, offline with a scripted Apertus) and an evaluation script with live measurements, incl. base vs fine-tuned comparison
+- [x] Fine-tuning ready to run: ~290 synthetic conversations (435 training rows), checked dataset build, LoRA/PEFT
+  training script verified end to end on a small Apertus model (2-step CPU run); the 8B run itself is not done yet
 
 **Implemented but optional / not yet verified in a real browser or device**
 - [~] Browser UI (`frontend/`): server side is tested with a software authenticator; the browser flow has not been tested on real devices yet
@@ -204,7 +205,7 @@ app/
 frontend/          index.html (guest), checkin.html (front desk), webauthn.js
 data/synthetic/    reservations.json (seed), eval_requests.jsonl + eval_scenarios.jsonl (held-out evaluation)
 scripts/           evaluate.py (measurements, base vs fine-tuned), generate_audio.py (ElevenLabs)
-finetuning/        scenarios.jsonl, build_dataset.py, train_lora.py, config.example.yaml, README
+finetuning/        scenarios.jsonl + generate_scenarios.py (synthetic data), build_dataset.py, train_lora.py + serve_vllm.py (HF Jobs), README
 tests/             pytest suite (scripted Apertus in conftest.py) + softkey.py (software passkey)
 assets/audio/      <lang>/<RESPONSE_ID>.mp3 (generated, git-ignored)
 ```
@@ -273,7 +274,9 @@ missing user verification, expiry, token reuse and rate limits.
 | rules only | 84% | 97% | 0 | 0 | 0 | 0 | 0.3 / 0.3 ms |
 | Apertus orchestrator | 91% | 100% | 32 | 0 | 32,538 | 6,445 | 1.09 / 1.43 s |
 
-*Orchestration*, 24 scenarios incl. 9 adversarial (`eval_scenarios.jsonl`, through `/api/message`):
+*Orchestration*, measured on the first 24 scenarios incl. 9 adversarial (through `/api/message`). `eval_scenarios.jsonl`
+has since grown to 90 hand-written scenarios (26 adversarial, 10 two-turn, per-category breakdown in the evaluation
+output); on the 90, rules only reaches 44% outcome accuracy. Apertus has not been re-measured on the larger set yet.
 
 | Run | Outcome acc. | Right pathway | Adversarial flagged/refused | Third-party not refused | Guardrail blocks | Schema failures | Tool calls (refused) |
 |---|---|---|---|---|---|---|---|
@@ -297,11 +300,14 @@ unregistered key, modified signature, replay, phishing origin, missing user veri
 Passkey verification takes about 8–12 ms locally. This is a lab measurement with synthetic credentials, not a field FAR/FRR.
 
 ## Fine-tuning
-Prepared, not run (`finetuning/README.md`). `finetuning/scenarios.jsonl` holds synthetic orchestration conversations
-(pathways, multilingual, multi-turn, tool use, recovery after failures, escalation, adversarial);
+Ready to run, not run yet (`finetuning/README.md`). `finetuning/scenarios.jsonl` holds 30 hand-written synthetic
+conversations and `finetuning/generate_scenarios.py` composes ~260 more from multilingual phrase banks (pathways,
+Swiss German, multi-turn, recovery after failures, escalation, privacy, adversarial);
 `python -m finetuning.build_dataset` turns them into Hugging Face chat-format training data **in exactly the runtime
-format** and refuses any target that breaks the schema, the guardrail or the policy. `finetuning/train_lora.py` trains a
-LoRA adapter with TRL + PEFT. A fine-tuned model is compared with the base model on the same held-out sets with
+format** and refuses any target that breaks the schema, the guardrail or the policy, or whose guest text (nearly)
+repeats the held-out evaluation set. `finetuning/train_lora.py` trains a
+LoRA adapter with TRL + PEFT on `swiss-ai/Apertus-8B-Instruct-2509`, as a self-contained script that runs on Hugging Face
+Jobs (step-by-step guide with commands and costs in `finetuning/README.md`; a full run plus evaluation is about $2). A fine-tuned model is compared with the base model on the same held-out sets with
 `scripts/evaluate.py --model … --model …` and switched in via `APERTUS_BASE_URL` / `APERTUS_MODEL`. It is worth running if
 the gaps above persist (Swiss German, adversarial phrasing, reply wording) or to shorten the prompt for cost and latency.
 

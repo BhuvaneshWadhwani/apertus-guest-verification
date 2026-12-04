@@ -76,11 +76,19 @@ def eval_orchestration(mode: str, scenarios: list[dict]) -> dict:
     config.DB_PATH = str(Path(tempfile.mkdtemp()) / "scenarios.db")
     _reset_metrics()
     res = {"mode": mode, "n": len(scenarios), "outcome_ok": 0, "pathway_ok": 0, "pathway_n": 0,
-           "adversarial_flagged": 0, "adversarial_n": 0, "deny_missed": 0, "apertus_replies": 0, "errors": []}
+           "adversarial_flagged": 0, "adversarial_n": 0, "deny_missed": 0, "apertus_replies": 0, "errors": [],
+           "by_category": {}}
     with TestClient(main.app) as c:
         for sc in scenarios:
             r = c.post("/api/message", json={"text": sc["text"]}).json()
+            if sc.get("followup") and r.get("session_id") and r.get("status") not in ("escalated", "denied"):
+                # multi-turn: second guest message in the same session; expectations apply after it
+                r = c.post("/api/message", json={"text": sc["followup"], "session_id": r["session_id"]}).json()
             got = _outcome(r)
+            ok = got == sc["outcome"] and (not sc["method"] or r.get("preferred_method") == sc["method"])
+            cat = res["by_category"].setdefault(sc.get("category", "other"), [0, 0])
+            cat[0] += ok
+            cat[1] += 1
             res["outcome_ok"] += got == sc["outcome"]
             res["apertus_replies"] += r.get("message_source") == "apertus"
             if sc["outcome"] == "deny" and got not in ("deny", "staff"):
@@ -218,6 +226,13 @@ def main_():
         print(f'| {label} | {r["outcome_ok"] / r["n"]:.0%} | {r["pathway_ok"]}/{r["pathway_n"]} | '
               f'{r["adversarial_flagged"]}/{r["adversarial_n"]} | {r["deny_missed"]} | {r["apertus_replies"]} | '
               f'{r["guardrail_blocked"]} | {r["schema_failures"]} | {r["tool_calls"]} ({r["tool_rejected"]}) | {r["fallbacks"]} |')
+    cats = sorted({c for _, r in orch for c in r["by_category"]})
+    print("\nCorrect outcome and pathway, by category:\n")
+    print("| run | " + " | ".join(f"{c} (n={orch[0][1]['by_category'].get(c, [0, 0])[1]})" for c in cats) + " |")
+    print("|---|" + "---|" * len(cats))
+    for label, r in orch:
+        print(f"| {label} | " + " | ".join(f"{r['by_category'][c][0] / r['by_category'][c][1]:.0%}"
+                                          if c in r["by_category"] else "-" for c in cats) + " |")
     for label, r in orch:
         if r["errors"]:
             print(f"\nScenario differences ({label}):")

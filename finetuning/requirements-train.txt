@@ -1,7 +1,8 @@
-# Training-only dependencies. Not needed to run the app.
+# Training-only dependencies (for running finetuning/train_lora.py locally on a GPU).
+# On Hugging Face Jobs they come from the script header instead.
+torch>=2.4
 transformers>=4.56
 peft>=0.13
 trl>=0.20
 datasets>=3.0
 accelerate>=1.0
-pyyaml>=6.0
