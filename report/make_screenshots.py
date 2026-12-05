@@ -1,4 +1,4 @@
-"""Take the frontend screenshots used in report.tex (re-run whenever the UI changes).
+"""Take the frontend screenshots used in CatLovers_Report.tex (re-run whenever the UI changes).
 
     pip install playwright            # uses the installed Google Chrome, no browser download
     python report/make_screenshots.py                     # frontend_yitian, real Apertus replies via the API

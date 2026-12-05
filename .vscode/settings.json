@@ -1,5 +1,5 @@
 {
-  // LaTeX Workshop: build report/report.tex with pdflatex (twice, for references); no Perl/latexmk needed
+  // LaTeX Workshop: build CatLovers_Report.tex with pdflatex (twice, for references); no Perl/latexmk needed
   "latex-workshop.latex.recipes": [
     { "name": "pdflatex x2", "tools": ["pdflatex", "pdflatex"] }
   ],
