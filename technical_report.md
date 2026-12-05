@@ -10,7 +10,7 @@ HackApertus × Helbling — technical report, December 2026 ([PDF](CatLovers_Rep
 - **Challenge:** Apertus Identity Check - Can A Robot Verify Its Guest?
 - **Event:** On-site Basel
 - **Team:** CatLovers — Bhuvanesh Dinesh Wadhwani, Anastasiia Khitrova, Artur Zavistovskyi, Dmytro Murza, Yitian Zhou
-- **Demo:** `https://www.youtube.com/watch?v=js0oNnhU-ZA`
+- **Demo:** https://www.youtube.com/watch?v=js0oNnhU-ZA
 - **Code:** [`src/`](src/); how to run it: [Section 8](#8-running-the-project)
 
 ## Abstract
