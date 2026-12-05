@@ -209,6 +209,26 @@
   .round svg { width: 20px; height: 20px; }
   .round:disabled { opacity: .5; cursor: default; }
   .round:focus-visible { outline: 3px solid var(--focus-on-paper); outline-offset: 2px; }
+  /* recording: the mic turns carmine and pulses until the guest clicks again (or 15 s pass) */
+  #mic.rec { background: var(--accent); border-color: var(--accent); color: var(--ivory); animation: rec-pulse 1.2s ease-in-out infinite; }
+  @keyframes rec-pulse { 50% { box-shadow: 0 0 0 6px rgb(149 47 67 / .24); } }
+  #mic.wait svg { opacity: .35; }
+
+  /* "Are you still there?": an ivory card on the dimmed wall, counting down to a cleared conversation */
+  #idle { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1rem;
+          background: rgb(28 18 26 / .62); backdrop-filter: blur(3px); }
+  #idle[hidden] { display: none; }
+  #idle .box { width: min(420px, 100%); background: var(--paper); color: var(--ink-brown); text-align: center;
+               padding: 2rem 1.6rem 1.6rem; border-top: 3px solid var(--brass); border-radius: 3px;
+               box-shadow: 0 24px 60px rgb(0 0 0 / .45); display: grid; gap: .7rem; animation: idle-in .35s ease-out; }
+  #idle h2 { margin: 0; font: 500 1.7rem/1.15 var(--font-display); color: var(--sign); }
+  #idle .count { font: 500 4.2rem/1 var(--font-display); color: var(--accent); font-variant-numeric: lining-nums tabular-nums; }
+  #idle p { margin: 0; font-size: .95rem; color: var(--text-muted); }
+  #idle button { margin-top: .5rem; min-height: 56px; font: 600 1.1rem var(--font-ui); border-radius: 3px; cursor: pointer;
+                 border: 2px solid var(--sign); background: var(--sign); color: var(--ivory); box-shadow: 0 2px 0 #1c1320; }
+  #idle button:focus-visible { outline: 3px solid var(--focus-on-paper); outline-offset: 3px; }
+  @keyframes idle-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { #mic.rec, #idle .box { animation: none; } }
   footer { text-align: center; font-size: .78rem; color: var(--text-muted); padding-top: .55rem; }
   footer a { color: var(--text); }
   #log { overscroll-behavior: contain; }
@@ -364,7 +384,7 @@
         <div class="toolbar">
           <div class="tools">
             <button type="button" class="tool" id="metaToggle" aria-pressed="false" title="Show what the system checked for each reply">Details</button>
-            <label class="tool" title="Play recorded voice replies"><input type="checkbox" id="voice">Voice</label>
+            <label class="tool" title="Read replies aloud with a voice on this device"><input type="checkbox" id="voice">Voice</label>
           </div>
         </div>
         <div class="hero-text">
@@ -409,6 +429,15 @@
   </span>
 </a>
 
+<div id="idle" hidden role="alertdialog" aria-modal="true" aria-labelledby="idle-title" aria-describedby="idle-text">
+  <div class="box">
+    <h2 id="idle-title"></h2>
+    <div class="count" id="idle-count" aria-hidden="true"></div>
+    <p id="idle-text"></p>
+    <button type="button" id="idle-stay"></button>
+  </div>
+</div>
+
 <script src="/static/webauthn.js"></script>
 <script>
 const log = document.getElementById("log");
@@ -451,9 +480,39 @@ function typing() {
   return put(row);
 }
 
-function play(responseId) {
-  if (!document.getElementById("voice").checked) return;
-  new Audio(`/audio/${lang}/${responseId}.mp3`).play().catch(() => {});  // silently skip if no audio file
+// Voice output. Pre-recorded audio exists only for fixed texts (if generated); everything else is read by a voice
+// installed on this device. Only voices with localService: the reply never goes to a cloud speech service.
+const voiceBox = document.getElementById("voice");
+let voices = [];
+const noVoiceFor = new Set();
+if ("speechSynthesis" in window) {
+  const load = () => { voices = speechSynthesis.getVoices(); };
+  load(); speechSynthesis.onvoiceschanged = load;
+}
+function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+
+function speakText(text) {
+  if (!("speechSynthesis" in window)) return;
+  const v = voices.filter(v => v.localService).find(v => v.lang.toLowerCase().replace("_", "-").startsWith(lang));
+  if (!v) {
+    if (!noVoiceFor.has(lang)) { noVoiceFor.add(lang); notice(`No voice for "${lang}" on this device; replies are not read aloud.`); }
+    return;
+  }
+  stopSpeaking();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v; u.lang = v.lang;
+  let done = false;
+  const end = () => { if (!done) { done = true; busy--; idleReset(); } };
+  u.onend = end; u.onerror = end;
+  busy++;  // no idle dialog while the concierge is talking
+  speechSynthesis.speak(u);
+}
+
+function play(r) {
+  if (!voiceBox.checked || !r.message) return;
+  if (r.message_source !== "apertus" && r.response_id)
+    new Audio(`/audio/${lang}/${r.response_id}.mp3`).play().catch(() => speakText(r.message));  // no file: local voice
+  else speakText(r.message);
 }
 
 // What the backend reported for this turn, shown as small chips under the reply ("Details" toggle).
@@ -478,7 +537,7 @@ function addMeta(r) {
 function say(r) {
   if (r.language) lang = r.language;
   add("msg bot", r.message);
-  if (r.message_source !== "apertus") play(r.response_id);  // pre-recorded audio exists only for fixed texts
+  play(r);
   addMeta(r);
   if (r.receipt) { showReceipt(r.receipt); sessionId = null; }
 }
@@ -540,7 +599,8 @@ function credentialChoice(methods, options, preferred) {
     let cred;
     try {
       if (!options) options = (await api("/api/auth/options", { session_id: sessionId })).auth_options;
-      cred = await getPasskey(options);
+      busy++;  // the OS passkey dialog / phone QR scan takes a while and produces no page events
+      try { cred = await getPasskey(options); } finally { busy--; idleReset(); }
     }
     catch (e) { notice(`Passkey prompt cancelled (${e.name}).`); lock(false); return; }
     try { box.remove(); await handleVerify(await api("/api/auth/verify", { session_id: sessionId, credential: cred }), methods); }
@@ -588,8 +648,9 @@ async function send(text) {
   document.querySelectorAll(".quick").forEach(q => q.remove());
   add("msg me", text);
   const t = typing();
+  dirty = true; busy++;
   try {
-    const r = await api("/api/message", { text, session_id: sessionId });
+    const r = await api("/api/message", { text, session_id: sessionId }).finally(() => { busy--; idleReset(); });
     t.remove();
     sessionId = r.receipt ? null : r.session_id;
     say(r);
@@ -607,22 +668,101 @@ document.getElementById("form").onsubmit = (ev) => {
   input.value = ""; send(text);
 };
 
-// Optional local speech input: records ~8 s, sends to our own server, audio is discarded after transcription.
+// Optional local speech input (Whisper on our own server; audio is discarded after transcription).
+// Click to talk, click again to stop (or stop after MAX_REC_MS); the transcript is sent like a typed message.
 const mic = document.getElementById("mic");
+const MAX_REC_MS = 15000;
+let rec = null, recTimer = null;
+const micState = (cls, label) => {
+  mic.classList.toggle("rec", cls === "rec"); mic.classList.toggle("wait", cls === "wait");
+  mic.title = label; mic.setAttribute("aria-label", label);
+};
 fetch("/api/status").then(r => r.json()).then(s => { mic.hidden = !s.speech_available; });
 mic.onclick = async () => {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const rec = new MediaRecorder(stream); const chunks = [];
-  rec.ondataavailable = e => chunks.push(e.data);
+  if (rec) { rec.stop(); return; }  // second click: stop and send
+  stopSpeaking();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { notice(`Microphone not available (${e.name}).`); return; }
+  const chunks = [];
+  rec = new MediaRecorder(stream);
+  const type = rec.mimeType;
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   rec.onstop = async () => {
+    clearTimeout(recTimer); rec = null;
     stream.getTracks().forEach(t => t.stop());
-    const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type: rec.mimeType }) });
-    chunks.length = 0;
-    if (r.ok) document.getElementById("text").value = (await r.json()).text;
-    mic.disabled = false; mic.title = "Speak (processed locally)";
+    micState("wait", "Listening back..."); mic.disabled = true;
+    try {
+      const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type }) });
+      chunks.length = 0;
+      const text = r.ok ? ((await r.json()).text || "").trim() : "";
+      if (text) { document.getElementById("text").value = text; document.getElementById("form").requestSubmit(); }
+      else notice(r.ok ? "Didn't catch that, please try again." : `Speech error (${r.status}).`);
+    } catch (e) { notice(`Speech error: ${e.message}`); }
+    finally { busy--; idleReset(); mic.disabled = false; micState("", "Speak (processed locally)"); }
   };
-  mic.disabled = true; mic.title = "Recording..."; rec.start(); setTimeout(() => rec.stop(), 8000);
+  busy++;  // no idle dialog while the guest is speaking or the audio is transcribed
+  rec.start(); micState("rec", "Stop and send");
+  recTimer = setTimeout(() => rec && rec.stop(), MAX_REC_MS);
 };
+
+// ---- Idle timeout: after IDLE_WARN s without activity ask "are you still there?", after IDLE_END s end the session
+// on the server and clear the chat, so the next person at the screen sees nothing of the previous guest.
+const IDLE_WARN = 30, IDLE_END = 60;
+const IDLE_TEXT = {
+  en: ["Are you still there?", "For your privacy, this conversation will be cleared in a moment.", "Yes, I'm still here"],
+  de: ["Sind Sie noch da?", "Zum Schutz Ihrer Privatsphäre wird dieses Gespräch gleich gelöscht.", "Ja, ich bin noch da"],
+  fr: ["Êtes-vous toujours là ?", "Pour protéger votre vie privée, cette conversation sera bientôt effacée.", "Oui, je suis là"],
+  it: ["È ancora qui?", "Per la sua privacy, questa conversazione verrà cancellata a breve.", "Sì, sono ancora qui"],
+};
+let dirty = false, busy = 0, lastActivity = Date.now();
+const idleBox = document.getElementById("idle"), idleCount = document.getElementById("idle-count");
+const lobbyEl = document.getElementById("lobby");
+
+function idleReset() { lastActivity = Date.now(); }
+
+function idleShow() {
+  const [title, text, stay] = IDLE_TEXT[lang] || IDLE_TEXT.en;
+  document.getElementById("idle-title").textContent = title;
+  document.getElementById("idle-text").textContent = text;
+  document.getElementById("idle-stay").textContent = stay;
+  idleBox.hidden = false; lobbyEl.setAttribute("aria-hidden", "true");
+  document.getElementById("idle-stay").focus();
+}
+
+function idleHide() { idleBox.hidden = true; lobbyEl.removeAttribute("aria-hidden"); }
+
+function idleStay() {
+  idleHide(); idleReset();
+  if (sessionId) api("/api/session/ping", { session_id: sessionId }).catch(() => { sessionId = null; });
+  document.getElementById("text").focus();
+}
+
+function clearChat() {
+  idleHide(); stopSpeaking();
+  if (sessionId) api("/api/session/end", { session_id: sessionId }).catch(() => {});
+  sessionId = null; lang = "en"; dirty = false; idleReset();
+  log.replaceChildren();
+  document.getElementById("text").value = "";
+  document.getElementById("roomLight")?.classList.remove("lit");
+  greet();
+}
+
+document.getElementById("idle-stay").onclick = idleStay;
+idleBox.addEventListener("keydown", (e) => { if (e.key === "Escape") idleStay(); });
+// Any interaction counts as activity, but not while the dialog is open: there only the button keeps the session.
+for (const ev of ["keydown", "input", "pointerdown", "touchstart", "wheel"])
+  document.addEventListener(ev, () => { if (idleBox.hidden) idleReset(); }, { passive: true, capture: true });
+
+setInterval(() => {
+  if (!dirty || busy) { idleReset(); return; }
+  const idle = (Date.now() - lastActivity) / 1000;
+  if (idle >= IDLE_END) return clearChat();
+  if (idle >= IDLE_WARN) {
+    if (idleBox.hidden) idleShow();
+    idleCount.textContent = Math.ceil(IDLE_END - idle);
+  }
+}, 250);
 
 // "Details" toggle: show or hide what the backend checked for each reply.
 const metaToggle = document.getElementById("metaToggle");
@@ -630,11 +770,13 @@ metaToggle.onclick = () => {
   const on = document.body.classList.toggle("show-meta");
   metaToggle.setAttribute("aria-pressed", String(on));
 };
-const voiceToggle = document.getElementById("voice");
-voiceToggle.onchange = () => voiceToggle.parentElement.setAttribute("aria-pressed", String(voiceToggle.checked));
+voiceBox.onchange = () => {
+  voiceBox.parentElement.setAttribute("aria-pressed", String(voiceBox.checked));
+  // iOS/Safari allow speech only after a user gesture: unlock it here
+  if (voiceBox.checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  if (!voiceBox.checked) stopSpeaking();
+};
 
-
-add("msg bot", "Good evening, and welcome to the Grand Apertus. I'm your night concierge. How can I help you?");
 // Quick actions as tiles; each sends a normal guest message (the backend still decides everything).
 const TILES = [
   ["key", "Room key", "Not working", "My key card stopped working", true],
@@ -646,14 +788,19 @@ const TILE_ICONS = {
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
   phone: ICONS.passkey, shield: ICONS.shield, staff: ICONS.staff,
 };
-const quick = document.createElement("div"); quick.className = "quick";
-for (const [icon, title, sub, text, hero] of TILES) {
-  const b = document.createElement("button"); b.type = "button"; if (hero) b.className = "hero";
-  b.innerHTML = TILE_ICONS[icon] + "<b></b><span></span>";
-  b.querySelector("b").textContent = title; b.querySelector("span").textContent = sub;
-  b.setAttribute("aria-label", text); b.onclick = () => send(text); quick.appendChild(b);
+// The opening of every conversation: on load, and again after the idle timeout cleared the previous one.
+function greet() {
+  add("msg bot", "Good evening, and welcome to the Grand Apertus. I'm your night concierge. How can I help you?");
+  const quick = document.createElement("div"); quick.className = "quick";
+  for (const [icon, title, sub, text, hero] of TILES) {
+    const b = document.createElement("button"); b.type = "button"; if (hero) b.className = "hero";
+    b.innerHTML = TILE_ICONS[icon] + "<b></b><span></span>";
+    b.querySelector("b").textContent = title; b.querySelector("span").textContent = sub;
+    b.setAttribute("aria-label", text); b.onclick = () => send(text); quick.appendChild(b);
+  }
+  put(quick);
 }
-put(quick);
+greet();
 
 // ---- The focus pull: scroll position -> progress, three layers --------------------------------
 // --p  0..1 along the track: blur, darkening and shift of the title scene (CSS)
