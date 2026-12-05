@@ -19,15 +19,27 @@ Set-Location $root
 
 # ---- Python environment -------------------------------------------------------------------------------------
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
+    if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw "python not found. Install Python 3.10+ and try again." }
     Write-Host "Creating .venv and installing requirements ..." -ForegroundColor Cyan
     python -m venv .venv
     & .venv\Scripts\python.exe -m pip install -q -r requirements.txt
 }
 $python = Join-Path $root ".venv\Scripts\python.exe"
+$env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"   # Whisper model cache on Windows: harmless warning, hide it
+# check without importing (no stderr output: in Windows PowerShell 5.1 stderr + "Stop" would abort the script)
+& $python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)"
+$speech = ($LASTEXITCODE -eq 0)
 
 # ---- Tunnel -------------------------------------------------------------------------------------------------
 $logDir = Join-Path $root "data"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+# A tunnel left over from a run whose window was closed (no Ctrl+C) would keep running hidden: stop it first.
+$pidFile = Join-Path $logDir "tunnel.pid"
+if (Test-Path $pidFile) {
+    $old = Get-Process -Id ([int](Get-Content $pidFile -Raw)) -ErrorAction SilentlyContinue
+    if ($old -and $old.ProcessName -in @("cloudflared", "ngrok")) { Stop-Process -Id $old.Id -ErrorAction SilentlyContinue }
+    Remove-Item $pidFile -ErrorAction SilentlyContinue
+}
 $tunnel = $null
 $url = $null
 
@@ -46,13 +58,15 @@ if ($NgrokDomain) {
     for ($i = 0; $i -lt 60 -and -not $url; $i++) {
         Start-Sleep -Milliseconds 500
         if (Test-Path $log) {
-            $m = Select-String -Path $log -Pattern "https://[a-z0-9-]+\.trycloudflare\.com" | Select-Object -First 1
+            # the tunnel URL, not api.trycloudflare.com (which appears in error messages)
+            $m = Select-String -Path $log -Pattern "https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com" | Select-Object -First 1
             if ($m) { $url = $m.Matches[0].Value }
         }
     }
     if (-not $url) { Stop-Process -Id $tunnel.Id -ErrorAction SilentlyContinue; throw "No tunnel URL after 30 s; see $log" }
 }
 
+Set-Content -Path $pidFile -Value $tunnel.Id
 $hostName = ([Uri]$url).Host
 
 # Passkeys are bound to the domain, and enrollment codes (DEMO-1001 ...) are single use. When the domain changes,
@@ -75,6 +89,10 @@ Write-Host "  Lobby kiosk:           $url/?kiosk=1" -ForegroundColor Green
 Write-Host ""
 Write-Host "  Open these URLs, not localhost: passkeys only work on the tunnel domain." -ForegroundColor DarkGray
 Write-Host "  To get a URL onto the phone: Chrome address bar > Share > Create QR code." -ForegroundColor DarkGray
+if (-not $speech) {
+    Write-Host "  Voice input off: .venv\Scripts\pip install faster-whisper  (then restart)" -ForegroundColor DarkGray
+}
+Write-Host "  Stop with Ctrl+C (also stops the tunnel)." -ForegroundColor DarkGray
 Write-Host ""
 
 try {
@@ -83,4 +101,5 @@ try {
     & $python -m uvicorn app.main:app --port $Port --proxy-headers --forwarded-allow-ips "127.0.0.1"
 } finally {
     if ($tunnel) { Stop-Process -Id $tunnel.Id -ErrorAction SilentlyContinue }
+    Remove-Item $pidFile -ErrorAction SilentlyContinue
 }

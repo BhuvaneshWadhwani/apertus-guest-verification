@@ -24,4 +24,5 @@ finetuning/hf_guide.ipynb
 
 # phone demo (scripts/demo_phone.ps1)
 data/tunnel*.log
+data/tunnel.pid
 data/last_rp_id.txt
