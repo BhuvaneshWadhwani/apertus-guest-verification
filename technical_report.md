@@ -10,7 +10,7 @@ HackApertus × Helbling — technical report, December 2026 ([PDF](CatLovers_Rep
 - **Challenge:** Apertus Identity Check - Can A Robot Verify Its Guest?
 - **Event:** On-site Basel
 - **Team:** CatLovers — Bhuvanesh Dinesh Wadhwani, Anastasiia Khitrova, Artur Zavistovskyi, Dmytro Murza, Yitian Zhou
-- **Demo:** `link to video`
+- **Demo:** `https://www.youtube.com/watch?v=js0oNnhU-ZA`
 - **Code:** [`src/`](src/); how to run it: [Section 8](#8-running-the-project)
 
 ## Abstract
@@ -289,8 +289,10 @@ front-desk pages, and optional Whisper speech input. Apertus can run on the same
 | Fine-tuned adapter on an own vLLM server (`src/finetuning/serve_vllm.py`) | `LLM_BASE_URL` = that server | hotel LAN only |
 | Hosted endpoint (Keera gateway, HF Jobs), used for development and the demo | `LLM_BASE_URL` | internet |
 
-- **Model:** `swiss-ai/Apertus-8B-Instruct-2509` with our LoRA adapter (`src/weights/apertus-concierge-lora`), and the
-  base Apertus v1.5 8B for comparison.
+- **Model:** the running prototype uses Apertus v1.5 8B through an OpenAI-compatible endpoint (`LLM_NAME=8b` on the
+  Keera gateway). Fine-tuning and the base-vs-fine-tuned evaluation in Sections 3 and 4 use
+  `swiss-ai/Apertus-8B-Instruct-2509` (the first Apertus release) with our LoRA adapter
+  (`src/weights/apertus-concierge-lora`).
 - **How it is used:** inference (orchestration of every guest turn with tool calls), fine-tuning (LoRA, TRL + PEFT),
   evaluation (base vs fine-tuned on held-out scenarios). Prompts are in `src/app/orchestrator.py`.
 - **Build time vs runtime:** model weights, the Whisper model and Python packages are downloaded once at build time.
@@ -369,3 +371,11 @@ script then resets the demo data, so passkeys are enrolled again.
 
 Code: Apache-2.0 ([LICENSE](LICENSE)). This report: CC-BY-4.0. All HackApertus projects are open source.
 
+## References
+
+1. Swiss AI Initiative. *Apertus v1.5* (8B and 70B), model cards. https://huggingface.co/swiss-ai/Apertus-v1.5-8B
+2. W3C. *Web Authentication: An API for accessing Public Key Credentials, Level 2*. W3C Recommendation, 2021.
+3. E. J. Hu et al. *LoRA: Low-Rank Adaptation of Large Language Models*. arXiv:2106.09685, 2021.
+4. A. Biryukov, D. Dinu, D. Khovratovich, S. Josefsson. *Argon2 Memory-Hard Function for Password Hashing and
+   Proof-of-Work Applications*. RFC 9106, 2021.
+5. NIST. *Digital Identity Guidelines: Authentication and Lifecycle Management*. SP 800-63B.
