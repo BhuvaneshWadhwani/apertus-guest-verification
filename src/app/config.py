@@ -7,17 +7,23 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+from app.apertus import use_llm_env
+
+ROOT = Path(__file__).resolve().parent.parent   # src/: code, data, weights, frontend
+REPO = ROOT.parent                              # repository root: .env, token.txt, docs/
+load_dotenv(REPO / ".env")
+load_dotenv(ROOT / ".env")                      # optional; values already set (env, root .env) win
+use_llm_env()                                   # LLM_NAME / LLM_BASE_URL / LLM_API_KEY (hackathon template)
 
 # apertus: Apertus orchestrates every guest turn (rules are the safety floor and the fallback)
 # rules_only: no model at all (offline demo, tests). Older values (adaptive, always_llm) mean apertus.
 ROUTING_MODE = os.getenv("ROUTING_MODE", "apertus")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "20"))
 
-# Where Apertus runs. local (default): the fine-tuned adapter in weights/ on this machine's GPU
-# (app/local_model.py). api: an OpenAI-compatible endpoint (Keera gateway, vLLM, HF endpoint).
-APERTUS_BACKEND = os.getenv("APERTUS_BACKEND", "local")
+# Where Apertus runs. api: the OpenAI-compatible endpoint in LLM_BASE_URL (Keera gateway, vLLM, HF Jobs);
+# the default whenever an endpoint is configured. local: the fine-tuned adapter in weights/ on this machine's GPU
+# (app/local_model.py); the default without an endpoint.
+APERTUS_BACKEND = os.getenv("APERTUS_BACKEND") or ("api" if os.getenv("APERTUS_BASE_URL") else "local")
 LOCAL_ADAPTER = Path(os.getenv("LOCAL_ADAPTER", str(ROOT / "weights" / "apertus-concierge-lora")))
 LOCAL_BASE_MODEL = os.getenv("LOCAL_BASE_MODEL", "")   # default: base model named in the adapter config
 LOCAL_QUANT = os.getenv("LOCAL_QUANT", "auto")          # auto | 4bit | bf16
@@ -65,5 +71,14 @@ AUTH_SECRET = _auth_secret()
 # Optional: if set, front-desk endpoints (enrollment, checkout) require header X-Staff-Token.
 STAFF_TOKEN = os.getenv("STAFF_TOKEN", "")
 
+# Synthetic hotel for the front-desk room picker: floors 1..HOTEL_FLOORS, rooms x01..x{ROOMS_PER_FLOOR} (101 ... 410).
+HOTEL_FLOORS = int(os.getenv("HOTEL_FLOORS", "4"))
+ROOMS_PER_FLOOR = int(os.getenv("ROOMS_PER_FLOOR", "10"))
+
+
+def hotel_rooms() -> list[str]:
+    return [f"{floor}{n:02d}" for floor in range(1, HOTEL_FLOORS + 1) for n in range(1, ROOMS_PER_FLOOR + 1)]
+
+
 AUDIO_DIR = ROOT / "assets" / "audio"
-FRONTEND_DIR = ROOT / os.getenv("FRONTEND_DIR", "frontend")  # e.g. frontend_yitian (alternative UI, same API)
+FRONTEND = ROOT / "frontend"   # guest page, front desk with room grid, webauthn.js

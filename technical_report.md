@@ -6,6 +6,13 @@ Bhuvanesh Dinesh Wadhwani · Anastasiia Khitrova · Artur Zavistovskyi · Dmytro
 
 HackApertus × Helbling — technical report, December 2026 ([PDF](CatLovers_Report.pdf))
 
+- **Challenge partner:** Helbling
+- **Challenge:** Apertus Identity Check - Can A Robot Verify Its Guest?
+- **Event:** On-site Basel
+- **Team:** CatLovers — Bhuvanesh Dinesh Wadhwani, Anastasiia Khitrova, Artur Zavistovskyi, Dmytro Murza, Yitian Zhou
+- **Demo:** `link to video`
+- **Code:** [`src/`](src/); how to run it: [Section 8](#8-running-the-project)
+
 ## Abstract
 
 Guests who cannot open their room at night frequently find the reception unstaffed. We present a prototype night
@@ -239,7 +246,7 @@ exclusion of codes and PINs from model input.
 
 | (a) Recovery card issued at check-in | (b) A guest without a smartphone is offered the recovery card first | (c) Privacy receipt after successful verification |
 |:-:|:-:|:-:|
-| <img src="report/figures/frontend_yitian/checkin_card.png" height="360"> | <img src="report/figures/frontend_yitian/conversation.png" height="360"> | <img src="report/figures/frontend_yitian/receipt.png" height="360"> |
+| <img src="docs/figures/frontend_yitian/checkin_card.png" height="360"> | <img src="docs/figures/frontend_yitian/conversation.png" height="360"> | <img src="docs/figures/frontend_yitian/receipt.png" height="360"> |
 
 *Figure 2. Prototype guest interface (synthetic data; base Apertus v1.5 8B via a hosted API). The tags indicate the
 system's decisions. Code and PIN are entered in a dedicated form outside the chat. The reply in (b) asks the guest to
@@ -269,3 +276,96 @@ data in the runtime format raised outcome accuracy from 76% to 83%, with the lar
 and recovery card. The fine-tuned model also initiated verification more readily than necessary; since authorization
 remains deterministic, this affects convenience rather than security, and it indicates directly how the training data
 should be extended.
+
+## 7. Target architecture and use of Apertus
+
+**Deployable as (a) on-premise and (b) air-gapped.** Everything that decides about access runs on the hotel's own
+server: the FastAPI backend, the SQLite store (room, dates, public keys, hashes; no names or documents), the guest and
+front-desk pages, and optional Whisper speech input. Apertus can run on the same premises:
+
+| Where Apertus runs | Setting | Network at runtime |
+|---|---|---|
+| Fine-tuned adapter on a local GPU (`src/app/local_model.py`, 4-bit on 8 GB) | `APERTUS_BACKEND=local` | none |
+| Fine-tuned adapter on an own vLLM server (`src/finetuning/serve_vllm.py`) | `LLM_BASE_URL` = that server | hotel LAN only |
+| Hosted endpoint (Keera gateway, HF Jobs), used for development and the demo | `LLM_BASE_URL` | internet |
+
+- **Model:** `swiss-ai/Apertus-8B-Instruct-2509` with our LoRA adapter (`src/weights/apertus-concierge-lora`), and the
+  base Apertus v1.5 8B for comparison.
+- **How it is used:** inference (orchestration of every guest turn with tool calls), fine-tuning (LoRA, TRL + PEFT),
+  evaluation (base vs fine-tuned on held-out scenarios). Prompts are in `src/app/orchestrator.py`.
+- **Build time vs runtime:** model weights, the Whisper model and Python packages are downloaded once at build time.
+  At runtime nothing leaves the premises in the local setups above. Voice output uses voices installed on the device.
+  Two optional features need the internet: cross-device passkey sign-in from the kiosk via a phone (the browser's
+  WebAuthn hybrid transport uses a relay), and the HTTPS tunnel of the phone demo.
+
+**Data.** All data is synthetic: seeded reservations (`src/data/synthetic/reservations.json`), hand-written and
+generated training conversations (`src/finetuning/scenarios*.jsonl`) and held-out evaluation sets
+(`src/data/synthetic/eval_*.jsonl`), written by the team for this project. No personal data and no human subjects.
+
+## 8. Running the project
+
+Requirements: Python 3.10+, a current Chrome, Edge or Safari. Commands for Windows PowerShell; on macOS/Linux use
+`source .venv/bin/activate` and `cp`.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r src/requirements.txt
+copy .env.example .env          # set LLM_NAME, LLM_BASE_URL, LLM_API_KEY (see below)
+cd src
+uvicorn app.main:app --port 8000
+```
+
+1. Open http://localhost:8000/checkin (front desk), pick a free room, **Check in guest**, then **Create passkey** (saved on
+   this device or, on a laptop, on a phone via the browser's QR code) and/or **Issue recovery card** with a PIN such as
+   `4827` (`1234` is refused).
+2. Open http://localhost:8000 (guest) and pick a quick choice or type e.g. *"My key card stopped working"*. Apertus
+   answers and offers the passkey; *"I'm 84 and don't have a mobile phone, the door won't open"* leads to the card form.
+3. Reset the demo data by deleting `src/data/hotel.db` (re-seeded on start). Use `localhost`, not `127.0.0.1`:
+   WebAuthn requires the origin to match.
+
+**Environment** (`.env` in the repository root; full list in `.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `LLM_NAME` | Model name at the endpoint: `8b`, `70b` (Keera gateway) or `concierge` (fine-tuned adapter served by vLLM) |
+| `LLM_BASE_URL` | OpenAI-compatible endpoint, e.g. `https://gateway.keera.ch/api/v1` or `https://<job-id>--8000.hf.jobs/v1` |
+| `LLM_API_KEY` | Key for that endpoint (an HF token with access to the job for HF Jobs) |
+| `APERTUS_BACKEND` | `api` (default when `LLM_BASE_URL` is set) or `local` (adapter on this GPU: `pip install -r src/requirements-local.txt` plus a CUDA build of torch) |
+| `STAFF_TOKEN` | If set, the front-desk page and API require it (entered once at the top of `/checkin`) |
+| `ROUTING_MODE` | `apertus` (default) or `rules_only` (no model at all) |
+| `WHISPER_MODEL` | Optional voice input (`pip install faster-whisper`); `small` is better than `base` for non-English |
+
+Without an endpoint the app still runs, on rules and fixed texts. Check the endpoint with
+`python -m app.apertus --list-models` (from `src/`).
+
+**Fine-tuned model on Hugging Face Jobs** (from `src/`; billed per minute, cancel afterwards):
+
+```powershell
+hf jobs uv run --flavor l40sx1 --timeout 4h --secrets HF_TOKEN --expose 8000 -d finetuning/serve_vllm.py --adapter <hf-user>/apertus-concierge-lora
+hf jobs logs -f <job-id>        # ready at "Application startup complete"
+```
+
+Then `LLM_BASE_URL=https://<job-id>--8000.hf.jobs/v1`, `LLM_NAME=concierge`, `LLM_API_KEY=<HF token>`.
+
+**Phone demo with real passkeys** (Windows): passkeys need HTTPS and a real domain.
+`.\src\scripts\demo_phone.ps1` opens a Cloudflare quick tunnel, sets `RP_ID`/`ORIGIN` and starts the app; it prints
+the URLs to open. It needs cloudflared (`winget install --id Cloudflare.cloudflared --source winget`, then a new
+terminal) or ngrok with a fixed domain (`-NgrokDomain <name>.ngrok-free.app`). The tunnel URL changes on every run; the
+script then resets the demo data, so passkeys are enrolled again.
+
+**Tests:** `cd src` and `python -m pytest -q` (offline; Apertus is scripted).
+
+## 9. Reproducibility
+
+- **Evaluation:** `python -m scripts.evaluate --base-url <endpoint> --model swiss-ai/Apertus-8B-Instruct-2509 --model concierge`
+  (from `src/`, temperature 0) on `src/data/synthetic/eval_scenarios.jsonl`; the runs reported above are in
+  `docs/results/`.
+- **Training:** `src/finetuning/README.md` (data build, LoRA training on one L40S via HF Jobs, ~10 min); the job
+  command and log are in `docs/training_logs/`.
+- **Design details** (pipeline, security model, feature status, open decisions): `docs/implementation_notes.md`.
+
+## License
+
+Code: Apache-2.0 ([LICENSE](LICENSE)). This report: CC-BY-4.0. All HackApertus projects are open source.
+

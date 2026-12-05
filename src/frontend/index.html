@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151b2f">
+<title>Night concierge</title>
+<style>
+  /* Night corridor: deep ink, warm lamp light. The ambient glow is the one bold element; it follows the
+     conversation (calm = lamp, verify = moonlight, done = green, listen/alert = rose). No external fonts. */
+  @property --glow   { syntax: "<color>"; inherits: true; initial-value: #f0b25c; }
+  @property --glow-2 { syntax: "<color>"; inherits: true; initial-value: #c9773f; }
+  :root {
+    --ink: #151b2f; --ink-2: #1c2440; --paper: #ece5d8; --muted: #8d94a9; --line: rgba(236, 229, 216, .16);
+    --lamp: #f0b25c; --moon: #86b8d8; --leaf: #93d4a4; --rose: #e2808e;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    --dock: 5.5rem;
+    color-scheme: dark;
+  }
+  body[data-mood="calm"]   { --glow: var(--lamp); --glow-2: #c9773f; }
+  body[data-mood="verify"] { --glow: var(--moon); --glow-2: #4b6fa8; }
+  body[data-mood="done"]   { --glow: var(--leaf); --glow-2: #4f9a72; }
+  body[data-mood="listen"] { --glow: var(--rose); --glow-2: #a8475a; }
+  body[data-mood="alert"]  { --glow: var(--rose); --glow-2: #7a3d58; }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-bottom: calc(var(--dock) + 1rem); }
+  body { margin: 0; min-height: 100dvh; background: var(--ink); color: var(--paper); font: 16px/1.5 var(--sans);
+         transition: --glow 1.4s ease, --glow-2 1.4s ease; -webkit-font-smoothing: antialiased; }
+
+  /* ambient light: a wall sconce top left, light from under a door at the bottom */
+  .ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .ambient::before, .ambient::after { content: ""; position: absolute; border-radius: 50%; filter: blur(60px); }
+  .ambient::before { width: 75vmax; height: 75vmax; left: -28vmax; top: -34vmax; opacity: .42;
+                     background: radial-gradient(closest-side, var(--glow), transparent 72%);
+                     animation: breathe 11s ease-in-out infinite alternate; }
+  .ambient::after  { width: 130vw; height: 38vh; left: -15vw; bottom: -24vh; opacity: .34;
+                     background: radial-gradient(closest-side, var(--glow-2), transparent 75%);
+                     animation: breathe 14s ease-in-out -5s infinite alternate; }
+  @keyframes breathe { from { transform: scale(1); opacity: .38; } to { transform: scale(1.08); opacity: .6; } }
+
+  header, main, .dock-inner { position: relative; z-index: 1; width: min(640px, 100% - 2.5rem); margin-inline: auto; }
+  header { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: baseline; justify-content: space-between; padding: 1.6rem 0 .5rem; }
+  .mark { font: 400 1.05rem/1 var(--serif); letter-spacing: .01em; color: var(--paper); }
+  .mark small { font: .78rem var(--sans); color: var(--muted); margin-left: .6rem; letter-spacing: 0; }
+  .toggle { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
+            padding: .35rem .8rem; font: .82rem var(--sans); cursor: pointer; }
+  .toggle[aria-pressed="true"] { color: var(--ink); background: var(--paper); border-color: var(--paper); }
+
+  main { padding: 2.2rem 0 calc(var(--dock) + 2.5rem); }
+  #log { display: flex; flex-direction: column; gap: 1.1rem; }
+  #log > * { animation: arrive .32s ease-out both; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+
+  /* the concierge speaks in serif, like a note from the desk; the guest in plain sans, right aligned */
+  .bot { font: 400 1.32rem/1.55 var(--serif); max-width: 34ch; text-wrap: pretty; }
+  .me  { align-self: flex-end; max-width: 80%; padding: .55rem 1rem; border: 1px solid var(--line);
+         border-radius: 1.2rem 1.2rem .3rem 1.2rem; color: var(--paper); background: rgba(236, 229, 216, .04); }
+  .meta { font-size: .72rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .2rem .9rem; margin-top: -.6rem; }
+  .note { font-size: .85rem; color: var(--muted); }
+  .key  { font: 400 1.32rem/1.5 var(--serif); color: var(--leaf); }
+  .key small { display: block; font: .78rem var(--sans); color: var(--muted); }
+
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible {
+    outline: 2px solid var(--glow); outline-offset: 3px; }
+  .choice { display: grid; gap: .6rem; margin-top: .2rem; }
+  .choice button { min-height: 3.6rem; border-radius: .9rem; font-size: 1.12rem; font-weight: 600;
+                   border: 1px solid var(--line); background: transparent; color: var(--paper);
+                   transition: background .2s, border-color .2s; }
+  .choice button:hover { border-color: rgba(236, 229, 216, .45); }
+  .choice button.primary { background: var(--glow); border-color: var(--glow); color: var(--ink); }
+  .choice button:disabled { opacity: .45; cursor: default; }
+
+  .card { display: grid; gap: 1rem; padding: 1.2rem; border: 1px solid var(--line); border-radius: 1rem;
+          background: rgba(28, 36, 64, .55); backdrop-filter: blur(6px); }
+  .card label { display: grid; gap: .35rem; font-weight: 600; }
+  .card .hint { font-weight: 400; font-size: .85rem; color: var(--muted); }
+  .card input { font: 600 1.5rem/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; padding: .6rem .8rem;
+                color: var(--paper); background: rgba(21, 27, 47, .8); border: 1px solid var(--line); border-radius: .7rem; }
+  .card input.pin { width: 7ch; letter-spacing: .45em; }
+  .status { min-height: 1.3em; color: var(--rose); font-weight: 600; }
+
+  /* starting points under the greeting: each sends an ordinary guest message, the backend decides the rest */
+  .quick { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+  .quick button { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .8rem; align-items: center;
+                  text-align: left; padding: .9rem 1rem; border-radius: .9rem; border: 1px solid var(--line);
+                  background: rgba(28, 36, 64, .45); color: var(--paper); transition: border-color .2s, background .2s; }
+  .quick button:hover { border-color: rgba(236, 229, 216, .45); background: rgba(28, 36, 64, .75); }
+  .quick svg { grid-row: span 2; width: 1.6rem; height: 1.6rem; color: var(--glow); }
+  .quick b { font-weight: 600; font-size: 1rem; }
+  .quick span { font-size: .82rem; color: var(--muted); }
+  .quick button.lead { border-color: color-mix(in srgb, var(--glow) 55%, transparent);
+                       background: color-mix(in srgb, var(--glow) 14%, rgba(28, 36, 64, .6)); }
+  @media (max-width: 420px) { .quick { grid-template-columns: 1fr; } }
+  details.receipt { border-top: 1px solid var(--line); padding-top: .8rem; font-size: .85rem; color: var(--muted); }
+  details.receipt summary { cursor: pointer; color: var(--paper); }
+  details.receipt dl { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: .8rem 0 0; }
+  details.receipt dt { color: var(--paper); }
+  details.receipt dd { margin: 0; }
+
+  /* input dock */
+  .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; padding: 1rem 0 calc(1rem + env(safe-area-inset-bottom));
+          background: linear-gradient(to top, var(--ink) 55%, rgba(21, 27, 47, 0)); }
+  .dock-inner { display: flex; gap: .6rem; }
+  #text { flex: 1; min-width: 0; padding: .9rem 1.1rem; font: 1rem var(--sans); color: var(--paper);
+          background: rgba(28, 36, 64, .85); border: 1px solid var(--line); border-radius: 999px; }
+  #text::placeholder { color: var(--muted); }
+  .round { flex: none; width: 3.2rem; height: 3.2rem; border-radius: 50%; border: 1px solid var(--line);
+           background: rgba(28, 36, 64, .85); color: var(--paper); display: grid; place-items: center; }
+  .round.send { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .round svg { width: 1.25rem; height: 1.25rem; }
+  #mic.rec { background: var(--rose); border-color: var(--rose); color: var(--ink); }
+  #mic:disabled { opacity: .5; }
+
+  .links { display: flex; align-items: baseline; gap: 1rem; font-size: .8rem; }
+  .links a { color: var(--muted); text-decoration: none; }
+  .links a:hover { color: var(--paper); }
+  body.kiosk .links a { display: none; }   /* lobby tablet: guests don't need the staff links */
+
+  /* "are you still there?" */
+  #idle { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 1.5rem;
+          background: rgba(21, 27, 47, .72); backdrop-filter: blur(8px); }
+  #idle[hidden] { display: none; }
+  #idle .box { text-align: center; display: grid; gap: .8rem; max-width: 24rem; }
+  #idle h2 { margin: 0; font: 400 1.7rem/1.3 var(--serif); }
+  #idle .count { font: 400 4.5rem/1 var(--serif); color: var(--glow); }
+  #idle p { margin: 0; color: var(--muted); }
+  #idle button { min-height: 3.4rem; border-radius: .9rem; border: 0; background: var(--paper); color: var(--ink); font-weight: 600; font-size: 1.05rem; }
+
+  body.kiosk { font-size: 19px; }
+  body.kiosk .bot { font-size: 1.55rem; }
+  @media (max-width: 520px) { .bot { font-size: 1.2rem; } main { padding-top: 1.2rem; } .links a { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .ambient::before, .ambient::after, #log > * { animation: none; }
+    body { transition: none; }
+  }
+</style>
+</head>
+<body data-mood="calm">
+<div class="ambient" aria-hidden="true"></div>
+
+<header>
+  <div class="mark" title="Prototype with synthetic data">Night concierge</div>
+  <nav class="links"><a href="/checkin">Front desk</a><a href="/?kiosk=1">Lobby kiosk</a><a href="/api/status">Status</a>
+    <button type="button" class="toggle" id="voice" aria-pressed="false">Read replies aloud</button></nav>
+</header>
+
+<main>
+  <div id="log" aria-live="polite"></div>
+</main>
+
+
+<form class="dock" id="form" autocomplete="off">
+  <div class="dock-inner">
+    <input type="text" id="text" placeholder="Tell me what happened" maxlength="1000" aria-label="Message" required>
+    <button type="button" id="mic" class="round" hidden aria-label="Speak (processed on this server)" title="Speak">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button class="round send" aria-label="Send">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+    </button>
+  </div>
+</form>
+
+<div id="idle" hidden role="alertdialog" aria-modal="true" aria-labelledby="idle-title" aria-describedby="idle-text">
+  <div class="box">
+    <h2 id="idle-title"></h2>
+    <div class="count" id="idle-count" aria-hidden="true"></div>
+    <p id="idle-text"></p>
+    <button type="button" id="idle-stay"></button>
+  </div>
+</div>
+
+<script src="/static/webauthn.js"></script>
+<script>
+const log = document.getElementById("log");
+let sessionId = null, lang = "en";
+let dirty = false, busy = 0, lastActivity = Date.now();
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function mood(m) { document.body.dataset.mood = m; }
+function reveal(el) { el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "end" }); }
+function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; log.appendChild(d); reveal(d); return d; }
+
+// ---- voice output: only voices installed on this device (localService), so reply text never goes to a cloud service
+const voiceBtn = document.getElementById("voice");
+let voices = [], voiceOn = false;
+const noVoiceFor = new Set();
+if ("speechSynthesis" in window) {
+  const load = () => { voices = speechSynthesis.getVoices(); };
+  load(); speechSynthesis.onvoiceschanged = load;
+} else voiceBtn.hidden = true;
+voiceBtn.onclick = () => {
+  voiceOn = !voiceOn; voiceBtn.setAttribute("aria-pressed", String(voiceOn));
+  if (voiceOn) speechSynthesis.speak(new SpeechSynthesisUtterance(""));  // iOS/Safari: unlock speech on a user gesture
+  else stopSpeaking();
+};
+function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+function speakText(text) {
+  const v = voices.filter(v => v.localService).find(v => v.lang.toLowerCase().replace("_", "-").startsWith(lang));
+  if (!v) {
+    if (!noVoiceFor.has(lang)) { noVoiceFor.add(lang); add("note", `This device has no local voice for "${lang}", so replies are not read aloud.`); }
+    return;
+  }
+  stopSpeaking();
+  const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang;
+  let done = false; const end = () => { if (!done) { done = true; busy--; idleReset(); } };
+  u.onend = end; u.onerror = end; busy++;
+  speechSynthesis.speak(u);
+}
+
+function say(r) {
+  if (r.language) lang = r.language;
+  add("bot", r.message);
+  if (voiceOn && r.message) speakText(r.message);
+  const meta = [r.route && `route ${r.route}`, r.intent && `intent ${r.intent}`, r.required_auth && `auth ${r.required_auth}`,
+                r.llm_calls !== undefined && `Apertus calls ${r.llm_calls}` + (r.llm_calls_total !== undefined ? ` (session ${r.llm_calls_total})` : ""),
+                r.message_source && `reply ${r.message_source}`,
+                r.circumstances && r.circumstances.length && `circumstances ${r.circumstances.join(", ")}`,
+                r.suspicious && "flagged suspicious: one attempt only", r.reason && `reason ${r.reason}`,
+                r.ticket && `staff ticket ${r.ticket}`].filter(Boolean);
+  if (meta.length) {
+    const m = document.createElement("div"); m.className = "meta";
+    for (const t of meta) { const s = document.createElement("span"); s.textContent = t; m.appendChild(s); }
+    log.appendChild(m); reveal(m);
+  }
+  if (r.status === "escalated" || r.status === "denied") mood("alert");
+  if (r.receipt) { showReceipt(r.receipt); sessionId = null; }
+}
+
+function showReceipt(rc) {
+  const d = document.createElement("details"); d.className = "receipt";
+  const fmt = v => Array.isArray(v) ? (v.length ? v.map(x => typeof x === "object" ? `${x.data} to ${x.to} (${x.chars} chars)` : x).join("; ") : "none") : v;
+  const rows = [["Authentication", rc.authentication_method], ["Processed", rc.information_processed],
+                ["Removed before AI", rc.personal_data_detected_and_removed_before_ai], ["Sent externally", rc.transmitted_externally],
+                ["AI on this machine", rc.ai_on_this_machine], ["Retained", rc.retained], ["Deleted now", rc.deleted]];
+  const s = document.createElement("summary"); s.textContent = "Privacy receipt: what happened to your data"; d.appendChild(s);
+  const dl = document.createElement("dl");
+  for (const [k, v] of rows) {
+    if (v === undefined) continue;
+    const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = fmt(v);
+    dl.append(dt, dd);
+  }
+  d.appendChild(dl);
+  if (rc.note) { const p = document.createElement("p"); p.textContent = rc.note; d.appendChild(p); }
+  log.appendChild(d); reveal(d);
+}
+
+async function finishVerified(v) {
+  const done = await api("/api/actions/execute", { session_id: sessionId, token: v.token });
+  say(done);
+  if (done.result) {
+    mood("done");
+    const k = document.createElement("div"); k.className = "key";
+    k.textContent = `A new key for room ${done.result.room} is ready. Your old key no longer works.`;
+    const sm = document.createElement("small"); sm.textContent = `Key ID ${done.result.key_id}`; k.appendChild(sm);
+    log.appendChild(k); reveal(k);
+  }
+}
+
+async function handleVerify(v, methods) {
+  if (v.status === "verified") return finishVerified(v);
+  say(v);
+  if (v.status === "retry") credentialChoice(v.methods || methods, v.auth_options, v.preferred_method);
+}
+
+// The server decides which methods are allowed; Apertus' preferred one (validated by the server) comes first.
+function credentialChoice(methods, options, preferred) {
+  mood("verify");
+  if (preferred) methods = [preferred, ...methods.filter(m => m !== preferred)];
+  const box = document.createElement("div"); box.className = "choice"; box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "How would you like to confirm?");
+  const btn = (label, primary, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+                                        if (primary) b.className = "primary"; b.onclick = fn; box.appendChild(b); return b; };
+  const lock = v => box.querySelectorAll("button").forEach(b => b.disabled = v);
+  const make = {
+    passkey: () => btn("Confirm with my phone (passkey)", methods[0] === "passkey", async () => {
+      lock(true);
+      let cred;
+      try {
+        if (!options) options = (await api("/api/auth/options", { session_id: sessionId })).auth_options;
+        busy++;  // the passkey dialog / phone QR scan takes a while and produces no page events
+        try { cred = await getPasskey(options); } finally { busy--; idleReset(); }
+      } catch (e) { add("note", `The passkey prompt was closed (${e.name}). You can try again or pick another way.`); lock(false); return; }
+      try { box.remove(); await handleVerify(await api("/api/auth/verify", { session_id: sessionId, credential: cred }), methods); }
+      catch (e) { add("note", `Error: ${e.message}`); sessionId = null; mood("alert"); }
+    }),
+    recovery_code: () => btn("Use my recovery card", methods[0] === "recovery_code", () => { box.remove(); recoveryForm(methods); }),
+  };
+  methods.forEach(m => make[m] && make[m]());
+  btn("Ask a person at the desk", false, async () => { box.remove(); say(await api("/api/escalate", { session_id: sessionId })); });
+  log.appendChild(box); reveal(box); box.querySelector("button").focus({ preventScroll: true });
+}
+
+// Recovery card + PIN: nothing typed here goes into the chat, the model or speech services.
+function recoveryForm(methods) {
+  const f = document.createElement("form"); f.className = "card"; f.autocomplete = "off";
+  f.innerHTML = `
+    <label>Code on your recovery card <span class="hint">Letters and numbers, for example K7QM-4XR2-PH9D</span>
+      <input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" required></label>
+    <label>Your 4-digit PIN <span class="hint">The PIN you chose at check-in</span>
+      <input name="pin" class="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>
+    <div class="status" aria-live="assertive"></div>
+    <div class="choice"><button class="primary">Confirm</button><button type="button">Back</button></div>`;
+  const code = f.elements.code, pin = f.elements.pin, status = f.querySelector(".status");
+  code.oninput = () => { const raw = code.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 12);
+                         code.value = raw.match(/.{1,4}/g)?.join("-") ?? ""; };
+  pin.oninput = () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 4); };
+  f.querySelector("button[type=button]").onclick = () => { f.remove(); credentialChoice(methods, null, null); };
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    if (!/^\d{4}$/.test(pin.value)) { status.textContent = "Enter your 4-digit PIN."; pin.focus(); return; }
+    f.querySelectorAll("button, input").forEach(e => e.disabled = true);
+    try {
+      const v = await api("/api/auth/recovery", { session_id: sessionId, code: code.value, pin: pin.value });
+      pin.value = code.value = "";
+      f.remove(); await handleVerify(v, methods);
+    } catch (e) { f.remove(); add("note", `Error: ${e.message}`); sessionId = null; mood("alert"); }
+  };
+  log.appendChild(f); reveal(f); code.focus({ preventScroll: true });
+}
+
+document.getElementById("form").onsubmit = ev => {
+  ev.preventDefault();
+  const input = document.getElementById("text"); const text = input.value.trim(); if (!text) return;
+  input.value = ""; send(text);
+};
+
+async function send(text) {
+  add("me", text);
+  log.querySelectorAll(".choice, form.card, .quick").forEach(e => e.remove());  // the answer brings a fresh offer if one is due
+  if (document.body.dataset.mood !== "listen") mood("calm");
+  dirty = true; busy++;
+  try {
+    const r = await api("/api/message", { text, session_id: sessionId }).finally(() => { busy--; idleReset(); });
+    sessionId = r.receipt ? null : r.session_id;
+    say(r);
+    if (r.required_auth === "credential" && !r.receipt) credentialChoice(r.methods, r.auth_options, r.preferred_method);
+  } catch (e) {
+    if (e.message === "session_expired") { sessionId = null; add("note", "This conversation expired. Please send your request again."); }
+    else { add("note", `Error: ${e.message}`); mood("alert"); }
+  }
+}
+
+// ---- voice input: Whisper on our own server; click to talk, click again to send (max 15 s)
+const mic = document.getElementById("mic");
+const MIC_ICON = mic.innerHTML, STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
+const MAX_REC_MS = 15000;
+let rec = null, recTimer = null;
+fetch("/api/status").then(r => r.json()).then(s => { mic.hidden = !s.speech_available; }).catch(() => {});
+mic.onclick = async () => {
+  if (rec) { rec.stop(); return; }
+  stopSpeaking();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { add("note", `The microphone is not available (${e.name}).`); return; }
+  const chunks = [];
+  rec = new MediaRecorder(stream);
+  const type = rec.mimeType;
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = async () => {
+    clearTimeout(recTimer); rec = null;
+    stream.getTracks().forEach(t => t.stop());
+    mic.classList.remove("rec"); mic.innerHTML = MIC_ICON; mic.disabled = true; mood("calm");
+    try {
+      const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type }) });
+      chunks.length = 0;
+      const text = r.ok ? ((await r.json()).text || "").trim() : "";
+      if (text) { document.getElementById("text").value = text; document.getElementById("form").requestSubmit(); }
+      else add("note", r.ok ? "I didn't catch that. Please try again." : `Speech error (HTTP ${r.status}).`);
+    } catch (e) { add("note", `Speech error: ${e.message}`); }
+    finally { busy--; idleReset(); mic.disabled = false; }
+  };
+  busy++;
+  rec.start(); mic.classList.add("rec"); mic.innerHTML = STOP_ICON; mic.setAttribute("aria-label", "Stop and send"); mood("listen");
+  recTimer = setTimeout(() => rec && rec.stop(), MAX_REC_MS);
+};
+
+// ---- idle timeout: ask after IDLE_WARN s, clear after IDLE_END s, so the next guest at the kiosk sees nothing
+const IDLE_WARN = 30, IDLE_END = 60;
+const IDLE_TEXT = {
+  en: ["Are you still there?", "For your privacy, this conversation will be cleared soon.", "Yes, I'm still here"],
+  de: ["Sind Sie noch da?", "Zum Schutz Ihrer Privatsphäre wird dieses Gespräch gleich gelöscht.", "Ja, ich bin noch da"],
+  fr: ["Êtes-vous toujours là ?", "Pour protéger votre vie privée, cette conversation sera bientôt effacée.", "Oui, je suis là"],
+  it: ["È ancora qui?", "Per la sua privacy, questa conversazione verrà cancellata a breve.", "Sì, sono ancora qui"],
+  ru: ["Вы ещё здесь?", "Ради вашей приватности этот разговор скоро будет удалён.", "Да, я здесь"],
+};
+const idleBox = document.getElementById("idle"), idleCount = document.getElementById("idle-count");
+function idleReset() { lastActivity = Date.now(); }
+function idleShow() {
+  const [title, text, stay] = IDLE_TEXT[lang] || IDLE_TEXT.en;
+  document.getElementById("idle-title").textContent = title;
+  document.getElementById("idle-text").textContent = text;
+  document.getElementById("idle-stay").textContent = stay;
+  idleBox.hidden = false; document.getElementById("idle-stay").focus();
+}
+function idleStay() {
+  idleBox.hidden = true; idleReset();
+  if (sessionId) api("/api/session/ping", { session_id: sessionId }).catch(() => { sessionId = null; });
+  document.getElementById("text").focus();
+}
+function clearChat() {
+  idleBox.hidden = true; stopSpeaking();
+  if (sessionId) api("/api/session/end", { session_id: sessionId }).catch(() => {});
+  sessionId = null; lang = "en"; dirty = false; idleReset(); mood("calm");
+  log.replaceChildren(); document.getElementById("text").value = "";
+  window.scrollTo({ top: 0 });
+  greet();
+}
+document.getElementById("idle-stay").onclick = idleStay;
+idleBox.addEventListener("keydown", e => { if (e.key === "Escape") idleStay(); });
+for (const ev of ["keydown", "input", "pointerdown", "touchstart", "wheel"])
+  document.addEventListener(ev, () => { if (idleBox.hidden) idleReset(); }, { passive: true, capture: true });
+setInterval(() => {
+  if (!dirty || busy) { idleReset(); return; }
+  const idle = (Date.now() - lastActivity) / 1000;
+  if (idle >= IDLE_END) return clearChat();
+  if (idle >= IDLE_WARN) { if (idleBox.hidden) idleShow(); idleCount.textContent = Math.ceil(IDLE_END - idle); }
+}, 250);
+
+const TILES = [  // [icon, title, hint, message sent], the first one is highlighted
+  ["key",    "Key doesn't work", "The door won't open",       "My key card stopped working"],
+  ["lost",   "Lost my key card", "Get a new key",             "I lost my key card"],
+  ["phone",  "No phone with me", "Use the recovery card",     "My key card stopped working and my phone is not with me"],
+  ["shield", "My data",          "What you keep about me",    "What data do you keep about me?"],
+];
+const ICON = {
+  key: '<path d="M11 12l9-9M17 6l3 3M15 8l2 2"/><circle cx="8" cy="15" r="4"/>',
+  lost: '<circle cx="8" cy="15" r="4"/><path d="M11 12l4-4M17 3l4 4M21 3l-4 4"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2M4 4l16 16"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/>',
+};
+function greet() {
+  add("bot", "Good evening. I'm the night concierge. How can I help you?");
+  const q = document.createElement("div"); q.className = "quick"; q.setAttribute("role", "group"); q.setAttribute("aria-label", "Common requests");
+  TILES.forEach(([icon, title, hint, text], i) => {
+    const b = document.createElement("button"); b.type = "button"; if (i === 0) b.className = "lead";
+    b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[icon]}</svg><b></b><span></span>`;
+    b.querySelector("b").textContent = title; b.querySelector("span").textContent = hint;
+    b.onclick = () => send(text);
+    q.appendChild(b);
+  });
+  log.appendChild(q);
+}
+if (new URLSearchParams(location.search).has("kiosk")) document.body.classList.add("kiosk");
+greet();
+</script>
+</body>
+</html>

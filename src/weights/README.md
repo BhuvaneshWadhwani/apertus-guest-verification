@@ -2,7 +2,7 @@
 
 `apertus-concierge-lora/` is the trained LoRA adapter for the night-concierge model. You don't need to retrain to use it.
 
-**The app uses it automatically** (`APERTUS_BACKEND=local`, the default; `app/local_model.py`): `uvicorn app.main:app`
+**The app uses it on this machine** with `APERTUS_BACKEND=local` (the default when no `LLM_BASE_URL` is set; `app/local_model.py`). Run from `src/`: `uvicorn app.main:app`
 loads the base model + this adapter on the local GPU, in 4-bit on GPUs under 20 GB (e.g. an 8 GB laptop GPU), so the
 hardware note below applies only to bf16 / vLLM serving.
 
@@ -14,7 +14,7 @@ hardware note below applies only to bf16 / vLLM serving.
 | Training | `finetuning/train_lora.py`, 2 epochs on 391 rows, L40S, 2026-12-04 |
 | Hyperparameters | lr 2e-4 (linear decay, no warmup), effective batch 8 (2 × 4 accumulation), 2 epochs = 98 steps, bf16 |
 | Validation | eval loss 0.294 → **0.215**, token accuracy 91.6% → **94.0%** (epoch 1 → 2; somewhat optimistic, see `finetuning/README.md`) |
-| Behaviour (90 held-out scenarios) | outcome 76% → **83%**, right pathway 22/40 → **34/40**, intent 84% → **97%** (base → fine-tuned, `results/2026-12-05_1000_base-vs-finetuned.md`) |
+| Behaviour (90 held-out scenarios) | outcome 76% → **83%**, right pathway 22/40 → **34/40**, intent 84% → **97%** (base → fine-tuned, `docs/results/2026-12-05_1000_base-vs-finetuned.md`) |
 
 These are the final weights, which are also the best ones: eval loss was lowest at the last epoch.
 

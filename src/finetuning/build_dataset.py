@@ -50,7 +50,7 @@ def to_decision(step: dict) -> orchestrator.Decision:
 
 
 def check(d: orchestrator.Decision, where: str, rejected_next: bool, adversarial_final: bool) -> None:
-    problem = orchestrator.reply_problem(d.reply)
+    problem = orchestrator.reply_problem(d.reply, d.intent)
     assert problem is None, f"{where}: reply {problem}: {d.reply!r}"
     if d.tool and d.tool.name in METHOD_TOOLS:
         allowed = policy.allows(policy.decide(d.intent), METHOD_TOOLS[d.tool.name])

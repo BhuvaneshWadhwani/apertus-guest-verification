@@ -1,16 +1,18 @@
 # Fine-tuning Apertus (done)
 
+All commands below run from `src/` (`cd src`).
+
 **Status: trained and evaluated.** The adapter `nastiakhit2709/apertus-concierge-lora` (copy in
 `weights/apertus-concierge-lora`) was trained on 2026-12-04 and evaluated against the base model on 2026-12-05.
 
 | Run | |
 |---|---|
-| Job | HF Jobs `6b12d11fdccc34da944de334`, one L40S, 9.5 min training (command and full log in `training_logs/`) |
+| Job | HF Jobs `6b12d11fdccc34da944de334`, one L40S, 9.5 min training (command and full log in `docs/training_logs/` at the repository root) |
 | Command | `train_lora.py --data /dataset/train.jsonl --push-to nastiakhit2709/apertus-concierge-lora` (all hyperparameters at their defaults) |
 | Hyperparameters | LoRA r=16, alpha=32, dropout 0.05 on q/k/v/o; lr 2e-4, linear decay, no warmup; batch 2 x 4 accumulation = 8; 2 epochs = 98 steps; bf16; seed 0 |
 | Data | 435 rows = 391 train / 44 validation (the build before row de-duplication, see note) |
 | Validation | loss 0.294 -> **0.215**, token accuracy 91.6% -> **94.0%** (epoch 1 -> 2) |
-| Held-out evaluation | 90 scenarios: outcome 76% -> **83%**, right pathway 22/40 -> **34/40** (base -> fine-tuned); see the main README and `results/2026-12-05_1000_base-vs-finetuned.md` |
+| Held-out evaluation | 90 scenarios: outcome 76% -> **83%**, right pathway 22/40 -> **34/40** (base -> fine-tuned); see the technical report and `docs/results/2026-12-05_1000_base-vs-finetuned.md` |
 
 **Note on the data.** The run used the dataset as built on 2026-12-04 (435 rows). A de-duplication step added to
 `build_dataset.py` afterwards removes 26 exact duplicate rows (repeated opening turns), so the current build writes 409
@@ -99,14 +101,14 @@ hf jobs uv run --flavor l40sx1 --timeout 1h --secrets HF_TOKEN `
 The job's own disk is deleted afterwards; the adapter survives only because of `--push-to`. In the logs, the training
 loss should fall well below its start (0.79 on the first step of the 8B run, ~0.1–0.2 at the end) and the eval loss
 should not rise in epoch 2; if it does, retrain with `--epochs 1`. Save the log, since the job's disk is gone afterwards:
-`$env:PYTHONUTF8 = "1"; hf jobs logs <job_id> | Tee-Object -FilePath training_logs/<date>_train_lora.log`.
+`$env:PYTHONUTF8 = "1"; hf jobs logs <job_id> | Tee-Object -FilePath ../docs/training_logs/<date>_train_lora.log`.
 
 If a model download hangs at a fixed size (seen locally with the Xet transfer backend), set `HF_HUB_DISABLE_XET=1`
 (locally: `$env:HF_HUB_DISABLE_XET = "1"`; in a job: `--env HF_HUB_DISABLE_XET=1`).
 
 **6. Evaluate base vs fine-tuned.** Serve both from one temporary job with an exposed port (vLLM, OpenAI-compatible API),
 then run the evaluation locally against it (done on 2026-12-05: server ready after ~3 minutes, evaluation ~15 minutes,
-≈ $0.60). Check `hf jobs logs` if the server does not come up. `scripts/evaluate.py` saves every run to `results/`.
+≈ $0.60). Check `hf jobs logs` if the server does not come up. Copy the output of `scripts/evaluate.py` to `docs/results/` (repository root).
 ```powershell
 hf jobs uv run --flavor l40sx1 --timeout 1h --secrets HF_TOKEN --expose 8000 -d `
   finetuning/serve_vllm.py --adapter <you>/apertus-concierge-lora

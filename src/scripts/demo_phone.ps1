@@ -1,7 +1,7 @@
 # Phone demo: runs the app behind a public HTTPS tunnel so passkeys work on a real phone.
 #
-#   .\scripts\demo_phone.ps1                          # Cloudflare quick tunnel (no account; new URL every run)
-#   .\scripts\demo_phone.ps1 -NgrokDomain my-name.ngrok-free.app   # fixed ngrok domain (passkeys survive restarts)
+#   .\src\scripts\demo_phone.ps1                          # Cloudflare quick tunnel (no account; new URL every run)
+#   .\src\scripts\demo_phone.ps1 -NgrokDomain my-name.ngrok-free.app   # fixed ngrok domain (passkeys survive restarts)
 #
 # Needs: cloudflared (winget install Cloudflare.cloudflared) or ngrok (winget install ngrok.ngrok + ngrok config add-authtoken <token>).
 # WebAuthn only works over HTTPS and binds every passkey to the domain (RP_ID), so the app must know the tunnel URL
@@ -14,17 +14,19 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent $PSScriptRoot      # src/: the app, data/, frontend/
+$repo = Split-Path -Parent $root              # repository root: .venv and .env live here
 Set-Location $root
 
 # ---- Python environment -------------------------------------------------------------------------------------
-if (-not (Test-Path ".venv\Scripts\python.exe")) {
+$venv = Join-Path $repo ".venv"
+if (-not (Test-Path "$venv\Scripts\python.exe")) {
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw "python not found. Install Python 3.10+ and try again." }
     Write-Host "Creating .venv and installing requirements ..." -ForegroundColor Cyan
-    python -m venv .venv
-    & .venv\Scripts\python.exe -m pip install -q -r requirements.txt
+    python -m venv $venv
+    & "$venv\Scripts\python.exe" -m pip install -q -r requirements.txt
 }
-$python = Join-Path $root ".venv\Scripts\python.exe"
+$python = Join-Path $venv "Scripts\python.exe"
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"   # Whisper model cache on Windows: harmless warning, hide it
 # check without importing (no stderr output: in Windows PowerShell 5.1 stderr + "Stop" would abort the script)
 & $python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)"
