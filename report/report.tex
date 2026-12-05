@@ -47,15 +47,18 @@ grant access. This report describes the design, the fine-tuning and these result
 
 \section{Problem}
 A guest returns at 2\,a.m. and the key card no longer opens the door. The usual fix, re-encoding the card at the desk
-after an identity check, needs a person. Unattended alternatives have their own problems: asking for name and room
-number is weak (both are easy to learn) and discloses personal data; a phone-based passkey is strong but excludes
-guests without a smartphone, often elderly guests, and anyone whose phone is lost, forgotten or flat.
+after an identity check, needs a person. Asking for name and room number instead is weak (both are easy to learn) and
+discloses personal data. Our main answer is a \textbf{passkey}: enrolled on the guest's phone at check-in and bound to
+the reservation, it proves possession of that phone with on-device user verification, resists phishing and replay, and
+requires no personal data at night. Since a passkey needs a smartphone at hand, we add a \textbf{recovery card with a
+PIN} as a backup for the edge cases: guests without a smartphone, often elderly, and guests whose phone is lost,
+forgotten or flat. Staff remain the last resort.
 
 We therefore set four requirements:
 \begin{enumerate}
   \item \textbf{Secure:} re-authenticate possession of a credential issued at check-in, where identity was verified in
         person. Never authorize on knowledge alone (name, room, PIN).
-  \item \textbf{Accessible:} a working path for guests without a smartphone, and a human as last resort.
+  \item \textbf{Accessible:} a working path for guests who cannot use their passkey, and a human as last resort.
   \item \textbf{Minimal disclosure:} the guest gives no name, room number or document at night.
   \item \textbf{Multilingual:} guests in Switzerland write in German, Swiss German, French, Italian, English and more,
         often in incomplete, emotional sentences.
@@ -171,37 +174,38 @@ evaluation sets; this found eight overlaps, which we reworded or dropped. Delibe
 stay in the context of the next row but are never training targets.
 
 \subsection{Training}
-We trained a LoRA adapter (rank 16, $\alpha = 32$, dropout 0.05, on the attention projections $q,k,v,o$) on
-\code{swiss-ai/Apertus-8B-Instruct-2509} with Hugging Face TRL and PEFT. The loss is computed on the assistant JSON only
-(completion-only loss), because the guest text and state are inputs, not behaviour to imitate. We trained for 2 epochs on
-391 rows, keeping 44 rows for validation, with learning rate $2\times10^{-4}$ and an effective batch size of 8, on one
-NVIDIA L40S through Hugging Face Jobs; the adapter is 55\,MB.
-Before the run, we checked locally that every row renders correctly with the Apertus chat template (the prompt is an
-exact prefix of prompt + answer; longest row 1,319 tokens) and ran a two-step CPU training with a 0.5B Apertus model to
-test the pipeline end to end.
+We trained a LoRA adapter on \code{swiss-ai/Apertus-8B-Instruct-2509} with Hugging Face TRL and PEFT
+(Table~\ref{tab:ft}). The loss is computed on the assistant JSON only (completion-only loss), because the guest text and
+state are inputs, not behaviour to imitate. Before the run, we checked that every row renders correctly with the Apertus
+chat template (the prompt is an exact prefix of prompt + answer; longest row 1,319 tokens) and tested the pipeline end
+to end with a short training of a 0.5B Apertus model. The full run took under ten minutes on one GPU.
 
 \begin{table}[h]
-\centering\small
-\begin{tabular}{lcc}
+\centering\small\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llll@{}}
 \toprule
-Validation (44 held-out rows) & after epoch 1 & after epoch 2 \\
+\multicolumn{2}{@{}l}{\emph{Setup}} & \multicolumn{2}{l@{}}{\emph{Result}} \\
 \midrule
-Loss & 0.294 & \textbf{0.215} \\
-Token accuracy & 91.6\% & \textbf{94.0\%} \\
+LoRA rank / $\alpha$ / dropout & 16 / 32 / 0.05 & Train loss, first $\rightarrow$ last step & 0.789 $\rightarrow$ 0.089 \\
+Target modules & $q, k, v, o$ projections & Val.\ loss, epoch 1 $\rightarrow$ 2 & 0.294 $\rightarrow$ \textbf{0.215} \\
+Rows: train / validation & 391 / 44 (seed 0) & Val.\ token acc., epoch 1 $\rightarrow$ 2 & 91.6\% $\rightarrow$ \textbf{94.0\%} \\
+Max.\ sequence length & 2,048 tokens & Adapter size & 54.6\,MB \\
+Learning rate & $2\times10^{-4}$, linear decay & & \\
+Batch size & 2 $\times$ 4 accum.\ = 8 & & \\
+Optimizer & AdamW, no weight decay & & \\
+Epochs / steps & 2 / 98 & & \\
+Precision & bf16, grad.\ checkpointing & & \\
+GPU & 1$\times$ NVIDIA L40S (HF Jobs) & Training time & 9.5\,min \\
 \bottomrule
 \end{tabular}
-\caption{Fine-tuning curves. The validation rows come from the same synthetic distribution as the training rows.}
+\caption{Fine-tuning setup and training curves. The validation rows come from the same synthetic distribution as the
+training rows.}
 \label{tab:ft}
 \end{table}
 
-Validation loss fell and token accuracy rose through the second epoch (Table~\ref{tab:ft}), so the model was still
-improving and not overfitting. Because these rows come from the training distribution, the behavioural effect is
-measured separately on the held-out scenarios (Section~\ref{sec:eval}).
-
-\textbf{Deployment note.} Served in bf16, the adapter worked as intended. A first attempt to run it on an 8\,GB laptop
-GPU, with the base model quantized to 4 bits, was not usable: the model often omitted the \code{reply} field and repeated
-itself, so five of six test turns fell back to fixed texts, at 40--50\,s per turn. Validation caught every invalid
-output. Running the fine-tuned model on site therefore needs a GPU of about 24\,GB, or quantization-aware fine-tuning.
+Validation loss fell and token accuracy rose through the second epoch, so the model was still improving and not
+overfitting. Because these rows come from the training distribution, the behavioural effect is measured separately on
+the held-out scenarios (Section~\ref{sec:eval}), with the adapter served by vLLM on Hugging Face Jobs.
 
 \section{Evaluation}\label{sec:eval}
 \subsection{Setup}
@@ -299,10 +303,7 @@ card, a small wording slip that the guardrail does not target.}
         ($\approx$1,000 tokens per call); testing a shorter prompt is the obvious next step for cost and latency.
   \item \textbf{Security scope.} The system re-authenticates possession of a credential issued after an in-person
         identity check; it does not verify identity. A 4-digit PIN is a second factor protected by lockouts, not a
-        secret on its own. The prototype is not production-hardened.
-  \item \textbf{Hardware.} Running the 8B model locally in reasonable time needs a GPU of about 24\,GB; on smaller GPUs
-        quantization trades quality and latency for memory.
-\end{itemize}
+        secret on its own. The prototype is not production-hardened.\end{itemize}
 
 \section{Conclusion}
 Splitting the work between a language model that understands the guest and a deterministic backend that enforces the
