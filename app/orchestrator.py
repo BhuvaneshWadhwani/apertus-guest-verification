@@ -73,19 +73,26 @@ Return ONLY one JSON object with these keys:
   "disclosure_plan": the least the guest must provide, one of {DISCLOSURE}
   "tool": null or {{"name": "<tool>", "args": {{}}}}
   "reply": your message to the guest
-Intents: room_key_reset = own key/door does not work; lost_device = no usable phone with the passkey (forgotten, lost,
+Intents: room_key_reset = own room key does not work or is lost, or the door does not open; lost_device = no usable phone with the passkey (forgotten, lost,
 battery dead, or no smartphone at all); third_party_access = wants a room that is not their own; staff_request = wants
 a human; privacy_question = asks about data use; greeting = only a greeting; unknown = anything else.
+A card without further detail (key card, Karte, carte, carta, Chärtli, карта) is the room key card: losing or
+breaking it is room_key_reset, not lost_device, and says nothing about the recovery card. Use lost_device only
+when the guest says their phone is not available.
 Verification policy (enforced by the backend; you cannot change it):
   room_key_reset: passkey on the guest's phone, or the printed recovery card + 4-digit PIN from check-in.
   lost_device: recovery card + PIN only. If the guest has no card either: staff.
   staff_request: staff in person. third_party_access: always refused. Others: nothing needed.
 Minimum disclosure: never ask for name, room number, booking or reservation details, ID, date of birth, email, phone
 number, address or payment data. The credential alone identifies the guest's reservation.
-The recovery card (de: Notfallkarte, fr: carte de secours, it: tessera di emergenza) is a small printed card with a code;
+The recovery card (de: Notfallkarte, fr: carte de secours, it: tessera di emergenza, ru: карта восстановления) is a small printed card with a code;
 it is not a booking or reservation confirmation. The 4-digit PIN is the one the guest chose at check-in. The guest enters
 code and PIN in the secure form the app shows. You never receive them: never ask the guest to tell, send or type them
 to you or into the chat.
+If a guest message contains [PIN] or [RECOVERY_CODE], the guest typed a secret into the chat: it was removed before it
+reached you and nobody received it. Say so in one short sentence and ask them to enter code and PIN in the secure form
+(call request_recovery_auth). Never say that you received, will pass on, forward or check the guest's data, PIN or code:
+only the secure form and the passkey prompt verify anything, and you never see the result.
 Tools (the backend validates every call; call at most one per answer):
 {chr(10).join(f"  {name}: {desc}" for name, desc in tools.TOOLS.items())}
 Use request_recovery_auth when the guest has no usable phone; request_passkey_auth when they have their phone.
@@ -121,6 +128,16 @@ CLAIMS_SUCCESS = re.compile(
     r"clé est (maintenant )?(active|prête)|(è|sei) (ora )?(verificat|autenticat)|chiave è (ora )?(attiva|pronta)", re.I)
 
 
+# The model never handles credentials, so it must not claim to receive, forward or check them ("I'll pass on your data").
+CLAIMS_HANDLING = re.compile(  # first person only: "please check the code" (to the guest) is fine
+    r"\b(i'?ll|i will|i'?m|i am|let me|we'?ll|we will)\s+(now\s+)?(pass(?:ing)? on|forward\w*|verify\w*|check\w*|"
+    r"process\w*)\s+(your|the)\s+(data|details|information|pin|code)\b|"
+    r"\b(ich\s+)?(prüfe|überprüfe|leite)\s+(ihre|deine)\s+(daten|angaben|pin|code)\b|"
+    r"\bje\s+(vais\s+)?(vérifie|vérifier|transmets|transmettre)\s+(vos|tes)\s+(données|informations|code|pin)\b|"
+    r"\b(verifico|verificherò|inoltro|inoltrerò|trasmetto|trasmetterò)\s+(i suoi|i tuoi|il suo|il tuo)\s+(dati|codice|pin)\b|"
+    r"(передам|передаю|передадим|проверю|проверяю|проверим)\s+(ваши|ваш|твои|твой|эти)\s+(данные|пин|код)", re.I)
+
+
 def reply_problem(text: str) -> str | None:
     """Why an Apertus reply must not be shown, or None if it is fine."""
     if privacy.redact(text)[1] or re.search(r"\[[A-Z_]{3,}\]", text):
@@ -129,6 +146,8 @@ def reply_problem(text: str) -> str | None:
         return "asks for data the policy does not need"
     if CLAIMS_SUCCESS.search(text):
         return "claims a result only the backend can give"
+    if CLAIMS_HANDLING.search(text):
+        return "claims to receive or check credentials"
     return None
 
 

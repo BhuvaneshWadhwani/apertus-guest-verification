@@ -21,3 +21,7 @@ finetuning/outputs/
 data/auth_secret
 finetuning/train.jsonl
 finetuning/hf_guide.ipynb
+
+# phone demo (scripts/demo_phone.ps1)
+data/tunnel*.log
+data/last_rp_id.txt

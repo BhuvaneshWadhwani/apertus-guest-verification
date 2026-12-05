@@ -20,16 +20,37 @@ def available() -> bool:
         return False
 
 
+def _decode(audio: bytes):
+    """Browser audio (webm/ogg/mp4) -> 16 kHz mono float32, as Whisper expects. Done here with PyAV directly
+    instead of faster_whisper.decode_audio, which passes an argument that PyAV 15 no longer accepts."""
+    import av
+    import numpy as np
+
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+    chunks = []
+    with av.open(io.BytesIO(audio), mode="r") as container:
+        for frame in container.decode(audio=0):
+            for out in resampler.resample(frame):
+                chunks.append(out.to_ndarray().reshape(-1))
+    for out in resampler.resample(None):  # flush
+        chunks.append(out.to_ndarray().reshape(-1))
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+
 def transcribe(audio: bytes) -> dict:
     global _model
     from faster_whisper import WhisperModel
 
     if _model is None:
         _model = WhisperModel(os.getenv("WHISPER_MODEL", "base"), device="cpu", compute_type="int8")
-    buf = io.BytesIO(audio)
+    samples = _decode(audio)
     try:
-        segments, info = _model.transcribe(buf, vad_filter=True)
+        if samples.size < 1600:  # under 0.1 s: nothing to transcribe
+            return {"text": "", "language": None}
+        segments, info = _model.transcribe(samples, vad_filter=True)
         text = " ".join(s.text.strip() for s in segments)
     finally:
-        buf.close()  # discard audio right after transcription
+        del samples  # discard audio right after transcription
     return {"text": text, "language": info.language}

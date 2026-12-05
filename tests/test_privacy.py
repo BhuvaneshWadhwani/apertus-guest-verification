@@ -73,6 +73,31 @@ def test_abandoned_session_expires(client, guest, clock):
     assert v.status_code == 404
 
 
+def test_active_session_is_renewed_until_max(client, clock):
+    sid = client.post("/api/message", json={"text": "hello"}).json()["session_id"]
+    step, elapsed = config.SESSION_TTL - 10, 0
+    while elapsed + step < config.SESSION_MAX:  # keeps talking: each message renews the idle timeout
+        clock(step)
+        elapsed += step
+        assert client.post("/api/message", json={"text": "hello", "session_id": sid}).status_code == 200
+    clock(step)  # still within the idle timeout, but past the absolute cap
+    r = client.post("/api/message", json={"text": "hello", "session_id": sid})
+    assert r.status_code == 404 and r.json()["detail"] == "session_expired"
+
+
+def test_idle_end_deletes_session_and_ping_renews(client, clock):
+    sid = client.post("/api/message", json={"text": "my key card stopped working"}).json()["session_id"]
+    clock(config.SESSION_TTL - 10)
+    assert client.post("/api/session/ping", json={"session_id": sid}).status_code == 200  # "I'm still here"
+    clock(config.SESSION_TTL - 10)
+    assert client.post("/api/session/ping", json={"session_id": sid}).status_code == 200  # renewed, still alive
+    r = client.post("/api/session/end", json={"session_id": sid}).json()  # guest walked away
+    assert r["status"] == "ended" and "session context" in r["deleted"]
+    assert len(sessions.sessions) == 0
+    assert client.post("/api/session/ping", json={"session_id": sid}).status_code == 404
+    assert client.post("/api/session/end", json={"session_id": sid}).json()["deleted"] == []  # idempotent
+
+
 def test_expired_challenge_is_rejected(client, guest, clock):
     r = start_key_reset(client)
     clock(config.CHALLENGE_TTL + 1)  # challenge expired, session still alive

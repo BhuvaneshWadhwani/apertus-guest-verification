@@ -125,6 +125,7 @@ earlier hand-over to staff, never access.
 - [x] Rule floor (model can only tighten), reply guardrail (no data requests, no secrets, no success claims), rules fallback on outage/invalid output
 - [x] Suspicious-request detection (model or rules) → audited, one verification attempt only, flagged in the staff ticket
 - [x] Temporary, redacted conversation context, deleted with the session and listed in the privacy receipt
+- [x] Idle timeout in the guest page: after 30 s without activity an "Are you still there?" dialog with a countdown; after 60 s the session is deleted on the server (`/api/session/end`) and the chat is cleared for the next guest (paused while a passkey prompt is open)
 - [x] Reuse of the existing Apertus client (`app/apertus.py`; backend and model switchable via env)
 - [x] Passkey enrollment at (simulated) check-in and discoverable-passkey login (no username)
 - [x] Challenge expiry and single use (replay protection), origin + RP ID checks, user verification required, signature counter
@@ -180,7 +181,7 @@ earlier hand-over to staff, never access.
 - **Data minimisation:** no names, documents or biometrics are stored. The database holds room, dates, public key,
   signature counter, recovery-card hashes and lockout counters, and a minimal audit log (no request text, no codes or PINs).
 - **Retention:** request text and the redacted conversation context exist only in memory for the session. Session,
-  challenge and token expire (5 min / 2 min / 1 min) or are deleted on completion. Passkeys and the recovery card are
+  challenge and token expire (5 min idle, at most 30 min / 2 min / 1 min) or are deleted on completion. Passkeys and the recovery card are
   revoked at checkout.
 - **Limits:** regex redaction does **not** guarantee anonymisation (e.g. free-form names in lowercase). The reply guardrail is
   pattern-based and can be too strict (the guest then gets a fixed text) or miss unusual phrasings; it does not affect
@@ -229,6 +230,23 @@ Use `localhost`, not `127.0.0.1`: WebAuthn requires the origin to match `ORIGIN`
 Without an API key (or with `ROUTING_MODE=rules_only`) the app still works with rules and fixed texts.
 Test the Apertus connection with `python -m app.apertus "Hello"`.
 
+### Phone demo (real passkeys over HTTPS)
+Passkeys need HTTPS and a real domain, so `localhost` is not enough for a phone. `scripts/demo_phone.ps1` opens a tunnel,
+sets `RP_ID`/`ORIGIN` to its URL and starts the app (no code changes, no app to install on the phone):
+```powershell
+winget install Cloudflare.cloudflared         # once
+.\scripts\demo_phone.ps1                       # prints https://<random>.trycloudflare.com/...
+# or, with a free fixed ngrok domain (passkeys keep working after restarts):
+.\scripts\demo_phone.ps1 -NgrokDomain <name>.ngrok-free.app
+```
+The quick-tunnel URL changes every run; the script then resets the demo data so `DEMO-1001` can be enrolled again.
+
+- **Phone only:** open `<url>/checkin` on the phone, enroll with `DEMO-1001` (Face ID / fingerprint saves the passkey),
+  then open `<url>/` on the phone and say *"my key card stopped working"*: Apertus offers the passkey, Face ID confirms.
+- **Lobby kiosk + phone (cross-device):** open `<url>/?kiosk=1` on the laptop and talk to Apertus there. When it asks
+  for the passkey, the browser shows its own QR code ("use a phone or tablet"); scan it with the phone camera and confirm.
+  Bluetooth must be on for laptop and phone (proves the phone is nearby). Enrollment works the same way from `/checkin`.
+
 ## Configuration
 See `.env.example`.
 
@@ -241,7 +259,8 @@ See `.env.example`.
 | `LLM_TIMEOUT` | 20 s | Per Apertus call; on timeout the turn falls back to rules |
 | `RP_ID` / `ORIGIN` | `localhost` / `http://localhost:8000` | WebAuthn relying party; must match the browser URL |
 | `STAFF_TOKEN` | empty | If set, front-desk endpoints require header `X-Staff-Token` |
-| `SESSION_TTL`, `CHALLENGE_TTL`, `TOKEN_TTL` | 300 / 120 / 60 s | Lifetimes |
+| `SESSION_TTL`, `CHALLENGE_TTL`, `TOKEN_TTL` | 300 / 120 / 60 s | Lifetimes (session: idle timeout, renewed on every guest action) |
+| `SESSION_MAX` | 1800 s | Absolute session lifetime |
 | `MAX_FAILED_ATTEMPTS`, `RATE_LIMIT`, `RATE_WINDOW` | 3 / 10 / 600 s | Abuse limits (1 attempt for suspicious sessions) |
 | `AUTH_SECRET` | generated once in `data/auth_secret` | Server-side pepper for recovery-code and PIN hashes; set it in production |
 | `RECOVERY_MAX_FAILED`, `RECOVERY_LOCKOUT`, `RECOVERY_LOCKOUT_MAX` | 3 / 900 / 86400 s | Card lockout: wrong PINs, first lockout, cap (doubles each time) |

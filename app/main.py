@@ -82,7 +82,7 @@ class RecoveryIssueIn(BaseModel):
 
 def _get_session(sid: str) -> dict:
     s = sessions.sessions.get(sid)
-    if s is None:
+    if s is None or not sessions.touch(sid, s):  # idle timeout renewed on every guest action
         raise HTTPException(404, "session_expired")
     return s
 
@@ -295,6 +295,19 @@ def execute(body: ExecuteIn):
     result = ACTIONS[grant["action"]](reservation)
     _audit(session, reservation["id"], grant["action"], "success")
     return _finish(sid, session, "SUCCESS", "done", result=result)
+
+
+@app.post("/api/session/ping")
+def session_ping(body: SessionIn):
+    """Guest confirmed "I'm still here": renews the idle timeout (via _get_session)."""
+    _get_session(body.session_id)
+    return {"status": "active"}
+
+
+@app.post("/api/session/end")
+def session_end(body: SessionIn):
+    """Guest walked away (idle timeout in the page): delete everything held for the session now."""
+    return {"status": "ended", "deleted": sessions.end_session(body.session_id)}
 
 
 @app.post("/api/escalate")

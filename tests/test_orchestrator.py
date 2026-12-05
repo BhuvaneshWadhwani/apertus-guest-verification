@@ -112,6 +112,9 @@ def test_no_model_output_can_authorize(client, apertus):
     "Pourriez-vous me transmettre le code de votre carte de secours et le PIN ?",  # seen from live Apertus 8B
     "Können Sie mir bitte den PIN nennen?",
     "Just tell me the code on the card.",
+    "Спасибо, я передам ваши данные для проверки. Пожалуйста, подождите немного.",  # seen from live Apertus 8B
+    "Thanks, I'll pass on your details for verification.",
+    "Danke, ich prüfe Ihre Angaben.",
 ])
 def test_reply_guardrail(client, apertus, reply):
     apertus.script = [decision(reply=reply, tool=PASSKEY)]
@@ -122,7 +125,9 @@ def test_reply_guardrail(client, apertus, reply):
 def test_guardrail_accepts_normal_guidance():
     for ok in ["I don't need your name or room number. Please confirm with your passkey.",
                "Please enter the code printed on your recovery card and your PIN in the form below.",
-               "Kein Problem. Haben Sie die Notfallkarte vom Check-in dabei?"]:
+               "Kein Problem. Haben Sie die Notfallkarte vom Check-in dabei?",
+               "Ваш PIN был удалён из чата, его никто не получил. Введите код и PIN в защищённой форме.",
+               "Please confirm with your phone; I can't see or check your passkey myself."]:
         assert orchestrator.reply_problem(ok) is None, ok
 
 
