@@ -1,10 +1,27 @@
-# Fine-tuning Apertus (ready to run)
+# Fine-tuning Apertus (done)
 
-**Status:** data (~290 conversations, 409 training rows), dataset build, training script, serving script and
-evaluation are ready. Verified locally on 2026-12-04: the training rows render correctly with the
-`Apertus-8B-Instruct-2509` chat template (prompt is an exact prefix of prompt + answer for all rows, longest row
-1,319 tokens), and `train_lora.py` ran end to end on CPU with `Apertus-v1.1-0.5B-Instruct` (2 steps, loss ≈ 1.24, adapter
-saved). The 8B training run on Hugging Face has not been done yet; start with step 1 below.
+**Status: trained and evaluated.** The adapter `nastiakhit2709/apertus-concierge-lora` (copy in
+`weights/apertus-concierge-lora`) was trained on 2026-12-04 and evaluated against the base model on 2026-12-05.
+
+| Run | |
+|---|---|
+| Job | HF Jobs `6b12d11fdccc34da944de334`, one L40S, 9.5 min training (command and full log in `training_logs/`) |
+| Command | `train_lora.py --data /dataset/train.jsonl --push-to nastiakhit2709/apertus-concierge-lora` (all hyperparameters at their defaults) |
+| Hyperparameters | LoRA r=16, alpha=32, dropout 0.05 on q/k/v/o; lr 2e-4, linear decay, no warmup; batch 2 x 4 accumulation = 8; 2 epochs = 98 steps; bf16; seed 0 |
+| Data | 435 rows = 391 train / 44 validation (the build before row de-duplication, see note) |
+| Validation | loss 0.294 -> **0.215**, token accuracy 91.6% -> **94.0%** (epoch 1 -> 2) |
+| Held-out evaluation | 90 scenarios: outcome 76% -> **83%**, right pathway 22/40 -> **34/40** (base -> fine-tuned); see the main README and `results/2026-12-05_1000_base-vs-finetuned.md` |
+
+**Note on the data.** The run used the dataset as built on 2026-12-04 (435 rows). A de-duplication step added to
+`build_dataset.py` afterwards removes 26 exact duplicate rows (repeated opening turns), so the current build writes 409
+rows; the set of distinct rows is identical. Because of the duplicates, 8 of the 44 validation rows also appear in the
+training split, so the validation loss and accuracy above are somewhat optimistic. The behavioural evaluation is not
+affected: the build already refused training text similar to the evaluation sets (similarity >= 0.85), and the
+evaluation sets did not change after training. A retrain on the 409 de-duplicated rows is optional.
+
+Before the run, verified locally: the training rows render correctly with the `Apertus-8B-Instruct-2509` chat template
+(prompt is an exact prefix of prompt + answer for all rows, longest row 1,319 tokens), and `train_lora.py` ran end to end
+on CPU with `Apertus-v1.1-0.5B-Instruct` (2 steps, loss ≈ 1.24, adapter saved). The steps below reproduce the run.
 
 ## What would be trained
 Apertus' orchestrator role: the structured decision it returns every turn (intent, language, risk, circumstances,
@@ -70,23 +87,26 @@ hf jobs uv run --flavor t4-small --timeout 30m --secrets HF_TOKEN `
 Follow it with `hf jobs logs <job_id>` (the job ID is printed at start; `hf jobs ls` lists running jobs).
 
 **5. Real run** on one L40S (48 GB): downloading the 16 GB model, 2 epochs over 368 rows (~92 optimizer steps; 41 rows
-are held out for an eval loss each epoch), then pushing the adapter (private). Expect roughly 30–50 minutes,
-≈ $0.90–1.50:
+are held out for an eval loss each epoch), then pushing the adapter (private). The 2026-12-04 run (435 rows before
+de-duplication: 391 train / 44 validation, 98 steps) took 11 minutes of job time, plus ~20 minutes waiting for a GPU;
+budget 30–50 minutes, ≈ $0.90–1.50. To record the settings, pass them explicitly, e.g.
+`--lr 2e-4 --batch-size 2 --grad-accum 4 --epochs 2`:
 ```powershell
 hf jobs uv run --flavor l40sx1 --timeout 1h --secrets HF_TOKEN `
   -v hf://datasets/<you>/apertus-concierge-data:/data `
   finetuning/train_lora.py --data /data/train.jsonl --push-to <you>/apertus-concierge-lora
 ```
 The job's own disk is deleted afterwards; the adapter survives only because of `--push-to`. In the logs, the training
-loss should fall well below its start (~1.2) and the eval loss should not rise in epoch 2; if it does, retrain with
-`--epochs 1`.
+loss should fall well below its start (0.79 on the first step of the 8B run, ~0.1–0.2 at the end) and the eval loss
+should not rise in epoch 2; if it does, retrain with `--epochs 1`. Save the log, since the job's disk is gone afterwards:
+`$env:PYTHONUTF8 = "1"; hf jobs logs <job_id> | Tee-Object -FilePath training_logs/<date>_train_lora.log`.
 
 If a model download hangs at a fixed size (seen locally with the Xet transfer backend), set `HF_HUB_DISABLE_XET=1`
 (locally: `$env:HF_HUB_DISABLE_XET = "1"`; in a job: `--env HF_HUB_DISABLE_XET=1`).
 
 **6. Evaluate base vs fine-tuned.** Serve both from one temporary job with an exposed port (vLLM, OpenAI-compatible API),
-then run the evaluation locally against it (≈ 15–30 minutes, ≈ $0.50–1.00). *This step has not been tried yet;*
-check `hf jobs logs` if the server does not come up.
+then run the evaluation locally against it (done on 2026-12-05: server ready after ~3 minutes, evaluation ~15 minutes,
+≈ $0.60). Check `hf jobs logs` if the server does not come up. `scripts/evaluate.py` saves every run to `results/`.
 ```powershell
 hf jobs uv run --flavor l40sx1 --timeout 1h --secrets HF_TOKEN --expose 8000 -d `
   finetuning/serve_vllm.py --adapter <you>/apertus-concierge-lora

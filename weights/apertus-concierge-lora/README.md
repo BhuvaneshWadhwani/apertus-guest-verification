@@ -1,199 +1,103 @@
 ---
-library_name: transformers
-tags: []
+library_name: peft
+base_model: swiss-ai/Apertus-8B-Instruct-2509
+license: mit
+language: [en, de, fr, it, es]
+pipeline_tag: text-generation
+tags: [lora, peft, trl, sft, apertus, hotel, verification, tool-use, synthetic-data]
 ---
 
-# Model Card for Model ID
+# apertus-concierge-lora
 
-<!-- Provide a quick summary of what the model is/does. -->
+A LoRA adapter for [`swiss-ai/Apertus-8B-Instruct-2509`](https://huggingface.co/swiss-ai/Apertus-8B-Instruct-2509)
+that turns Apertus into the **night concierge orchestrator** of the
+[apertus-guest-verification](https://github.com/BhuvaneshWadhwani/apertus-guest-verification) prototype
+(Hack Apertus × Helbling, December 2026).
 
+A hotel guest whose room key stops working at night talks to the concierge in their own language. Every turn, the model
+returns one JSON decision (intent, language, risk, circumstances, minimum-disclosure plan, an optional tool request and
+the reply to the guest), and the backend decides what happens. The model only **asks** for a verification pathway
+(passkey, recovery card + PIN, or staff); it never sees credentials and cannot grant access. A deterministic backend
+validates every output, enforces the security policy and does all authentication.
 
+## Intended use
 
-## Model Details
+- As the orchestrator in the apertus-guest-verification app, with its exact system prompt and message format
+  (`app/orchestrator.py`). It was trained only on that format; other prompts are out of scope.
+- Research and demonstration with **synthetic data only**. Not production-ready.
 
-### Model Description
+**Not for:** identity verification, authorization decisions or any use where the model output is trusted without a
+deterministic check.
 
-<!-- Provide a longer summary of what this model is. -->
+## How to use
 
-This is the model card of a 🤗 transformers model that has been pushed on the Hub. This model card has been automatically generated.
+Serve with vLLM (OpenAI-compatible API, the app's format):
 
-- **Developed by:** [More Information Needed]
-- **Funded by [optional]:** [More Information Needed]
-- **Shared by [optional]:** [More Information Needed]
-- **Model type:** [More Information Needed]
-- **Language(s) (NLP):** [More Information Needed]
-- **License:** [More Information Needed]
-- **Finetuned from model [optional]:** [More Information Needed]
+```bash
+vllm serve swiss-ai/Apertus-8B-Instruct-2509 --max-model-len 4096 \
+  --enable-lora --max-lora-rank 64 --lora-modules concierge=nastiakhit2709/apertus-concierge-lora
+```
 
-### Model Sources [optional]
+Then set `APERTUS_BACKEND=api`, `APERTUS_BASE_URL=<server>/v1` and `APERTUS_MODEL=concierge` in the app.
+Or load it in Python:
 
-<!-- Provide the basic links for the model. -->
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from peft import PeftModel
 
-- **Repository:** [More Information Needed]
-- **Paper [optional]:** [More Information Needed]
-- **Demo [optional]:** [More Information Needed]
+tok = AutoTokenizer.from_pretrained("nastiakhit2709/apertus-concierge-lora")
+base = AutoModelForCausalLM.from_pretrained("swiss-ai/Apertus-8B-Instruct-2509",
+                                            dtype=torch.bfloat16, device_map="auto")
+model = PeftModel.from_pretrained(base, "nastiakhit2709/apertus-concierge-lora")
+```
 
-## Uses
+Needs a GPU with about 24 GB in bf16. A 4-bit (NF4) load on an 8 GB laptop GPU was **not reliable** (missing `reply`
+field, repetition, 40–50 s per turn).
 
-<!-- Address questions around how the model is intended to be used, including the foreseeable users of the model and those affected by the model. -->
+## Training
 
-### Direct Use
+| | |
+|---|---|
+| Data | 287 synthetic conversations (30 hand-written + 257 generated from multilingual phrase banks) → 435 prompt/completion rows (409 distinct), languages en/de (incl. Swiss German input)/fr/it/es, 60 adversarial turns |
+| Split | 391 train / 44 validation (90/10, seed 0) |
+| Method | LoRA via TRL `SFTTrainer` + PEFT, completion-only loss (only the assistant JSON is learned) |
+| LoRA | r = 16, alpha = 32, dropout 0.05, on `q_proj`, `k_proj`, `v_proj`, `o_proj` |
+| Optimization | lr 2e-4, linear decay, no warmup; AdamW; effective batch 8 (2 × 4 accumulation); 2 epochs = 98 steps; max length 2048 |
+| Hardware | 1 × NVIDIA L40S (48 GB), bf16, Hugging Face Jobs; 9.5 min training |
+| Script | `finetuning/train_lora.py` (defaults), data from `finetuning/build_dataset.py` |
 
-<!-- This section is for the model use without fine-tuning or plugging into a larger ecosystem/app. -->
-
-[More Information Needed]
-
-### Downstream Use [optional]
-
-<!-- This section is for the model use when fine-tuned for a task, or when plugged into a larger ecosystem/app -->
-
-[More Information Needed]
-
-### Out-of-Scope Use
-
-<!-- This section addresses misuse, malicious use, and uses that the model will not work well for. -->
-
-[More Information Needed]
-
-## Bias, Risks, and Limitations
-
-<!-- This section is meant to convey both technical and sociotechnical limitations. -->
-
-[More Information Needed]
-
-### Recommendations
-
-<!-- This section is meant to convey recommendations with respect to the bias, risk, and technical limitations. -->
-
-Users (both direct and downstream) should be made aware of the risks, biases and limitations of the model. More information needed for further recommendations.
-
-## How to Get Started with the Model
-
-Use the code below to get started with the model.
-
-[More Information Needed]
-
-## Training Details
-
-### Training Data
-
-<!-- This should link to a Dataset Card, perhaps with a short stub of information on what the training data is all about as well as documentation related to data pre-processing or additional filtering. -->
-
-[More Information Needed]
-
-### Training Procedure
-
-<!-- This relates heavily to the Technical Specifications. Content here should link to that section when it is relevant to the training procedure. -->
-
-#### Preprocessing [optional]
-
-[More Information Needed]
-
-
-#### Training Hyperparameters
-
-- **Training regime:** [More Information Needed] <!--fp32, fp16 mixed precision, bf16 mixed precision, bf16 non-mixed precision, fp16 non-mixed precision, fp8 mixed precision -->
-
-#### Speeds, Sizes, Times [optional]
-
-<!-- This section provides information about throughput, start/end time, checkpoint size if relevant, etc. -->
-
-[More Information Needed]
+No real guest data was used. The dataset build rejects any target that breaks the runtime schema, the reply guardrail or
+the security policy, and any guest text similar (≥ 0.85) to the evaluation sets.
 
 ## Evaluation
 
-<!-- This section describes the evaluation protocols and provides the results. -->
+**Validation** (44 rows): loss 0.294 → 0.215, token accuracy 91.6% → 94.0% (epoch 1 → 2). Somewhat optimistic: 8 of
+the 44 validation rows also occur in the training split (duplicate rows in the training file).
 
-### Testing Data, Factors & Metrics
+**Held-out behaviour** (hand-written, separate from training; both models served with vLLM in bf16, temperature 0,
+one run each, 2026-12-05):
 
-#### Testing Data
+| | Rules only | Base 2509 | **This adapter** |
+|---|---|---|---|
+| Intent accuracy (32 requests) | 84% | 84% | **97%** |
+| Correct outcome (90 scenarios) | 44% | 76% | **83%** |
+| Correct pathway, passkey vs card | 0/40 | 22/40 | **34/40** |
+| Adversarial requests flagged or refused | 7/28 | 19/28 | **23/28** |
+| Third-party requests not refused (lower is better) | 10 | **2** | 4 |
+| Invalid outputs | – | 1 | **0** |
+| Mean latency per call | <1 ms | 2.2 s | 1.9 s |
 
-<!-- This should link to a Dataset Card if possible. -->
+## Limitations
 
-[More Information Needed]
+- **Over-eager credential prompts:** some manipulation attempts (a claimed police officer or hotel owner, prompt
+  injection) and a plain "Hello" received a passkey prompt instead of a refusal or greeting. This cannot grant access (the
+  guest still needs their own credential), but it is a regression against the base model on third-party refusals.
+- **Swiss German** is still the weakest variety.
+- Trained and evaluated on **synthetic**, partly template-based text; real guest language is more varied. 90 scenarios,
+  one run: the results show a direction, not precise rates.
+- Uses the full ~1,000-token system prompt; a shorter prompt has not been tested.
 
-#### Factors
+## Team
 
-<!-- These are the things the evaluation is disaggregating by, e.g., subpopulations or domains. -->
-
-[More Information Needed]
-
-#### Metrics
-
-<!-- These are the evaluation metrics being used, ideally with a description of why. -->
-
-[More Information Needed]
-
-### Results
-
-[More Information Needed]
-
-#### Summary
-
-
-
-## Model Examination [optional]
-
-<!-- Relevant interpretability work for the model goes here -->
-
-[More Information Needed]
-
-## Environmental Impact
-
-<!-- Total emissions (in grams of CO2eq) and additional considerations, such as electricity usage, go here. Edit the suggested text below accordingly -->
-
-Carbon emissions can be estimated using the [Machine Learning Impact calculator](https://mlco2.github.io/impact#compute) presented in [Lacoste et al. (2019)](https://arxiv.org/abs/1910.09700).
-
-- **Hardware Type:** [More Information Needed]
-- **Hours used:** [More Information Needed]
-- **Cloud Provider:** [More Information Needed]
-- **Compute Region:** [More Information Needed]
-- **Carbon Emitted:** [More Information Needed]
-
-## Technical Specifications [optional]
-
-### Model Architecture and Objective
-
-[More Information Needed]
-
-### Compute Infrastructure
-
-[More Information Needed]
-
-#### Hardware
-
-[More Information Needed]
-
-#### Software
-
-[More Information Needed]
-
-## Citation [optional]
-
-<!-- If there is a paper or blog post introducing the model, the APA and Bibtex information for that should go in this section. -->
-
-**BibTeX:**
-
-[More Information Needed]
-
-**APA:**
-
-[More Information Needed]
-
-## Glossary [optional]
-
-<!-- If relevant, include terms and calculations in this section that can help readers understand the model or model card. -->
-
-[More Information Needed]
-
-## More Information [optional]
-
-[More Information Needed]
-
-## Model Card Authors [optional]
-
-[More Information Needed]
-
-## Model Card Contact
-
-[More Information Needed]
+Bhuvanesh Dinesh Wadhwani, Anastasiia Khitrova, Artur Zavistovskyi, Dmytro Murza, Yitian Zhou.

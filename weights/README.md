@@ -12,7 +12,9 @@ hardware note below applies only to bf16 / vLLM serving.
 | Adapter | LoRA r=16, alpha=32, on `q_proj k_proj v_proj o_proj`, 54.6 MB |
 | Source | `nastiakhit2709/apertus-concierge-lora` (private), revision `a4d13d4` |
 | Training | `finetuning/train_lora.py`, 2 epochs on 391 rows, L40S, 2026-12-04 |
-| Held-out result | eval loss 0.294 → **0.215**, token accuracy 91.6% → **94.0%** (epoch 1 → 2) |
+| Hyperparameters | lr 2e-4 (linear decay, no warmup), effective batch 8 (2 × 4 accumulation), 2 epochs = 98 steps, bf16 |
+| Validation | eval loss 0.294 → **0.215**, token accuracy 91.6% → **94.0%** (epoch 1 → 2; somewhat optimistic, see `finetuning/README.md`) |
+| Behaviour (90 held-out scenarios) | outcome 76% → **83%**, right pathway 22/40 → **34/40**, intent 84% → **97%** (base → fine-tuned, `results/2026-12-05_1000_base-vs-finetuned.md`) |
 
 These are the final weights, which are also the best ones: eval loss was lowest at the last epoch.
 

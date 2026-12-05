@@ -22,7 +22,7 @@
     --wm: min(72vw, 118svh);   /* width of the arched wordmark */
     --shift: -24vw; --shrink: .1;
     position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 1.5rem 0 5.5rem;
+    padding: 1.5rem 0 1.5rem;
     transform: translateX(calc(var(--p, 0) * var(--shift))) scale(calc(1 - var(--p, 0) * var(--shrink)));
     filter: blur(calc(var(--p, 0) * 7px));
     transform-origin: 50% 55%; will-change: transform, filter;
@@ -37,7 +37,8 @@
   .hotel-word::before, .hotel-word::after { content: ""; width: clamp(2rem, 6vw, 5.5rem); height: 1px; background: var(--brass); }
   .hotel { display: block; width: min(96vw, calc((100svh - var(--wm) * .23 - 12rem) * 2.4)); height: auto; }
 
-  .enter { position: absolute; left: 50%; bottom: 1.5rem; translate: -50% 0; opacity: var(--e, 1);
+  /* in the flow, right under the hotel (it fades out before the blur becomes visible) */
+  .enter { position: relative; flex: none; margin-top: 1.1rem; opacity: var(--e, 1);
            background: none; border: 0; border-bottom: 1px solid var(--brass); color: var(--ivory); cursor: pointer;
            min-height: 44px; padding: .6rem .3rem .45rem; font: 500 1.1rem/1.2 var(--font-display); letter-spacing: .05em; }
   .enter span { display: inline-block; margin-left: .45rem; font-family: var(--font-ui); animation: bob 2.4s ease-in-out infinite; }
@@ -55,8 +56,9 @@
          border-radius: 2px; overflow: hidden; }
 
   @media (max-width: 759px) {
-    .scene-art { --wm: 92vw; --shift: 0px; --shrink: .04; padding-bottom: 9.5rem; }
-    .enter { bottom: calc(26px + 5rem); }
+    .scene-art { --wm: 92vw; --shift: 0px; --shrink: .04; padding-bottom: 6.5rem; }
+    /* phones: the building fills the width (the faded mountain edges are cropped off) */
+    .hotel { width: min(140vw, calc((100svh - var(--wm) * .23 - 16rem) * 2.4)); max-width: none; flex: none; }
     /* the concierge takes the whole width; it follows the visual viewport so the soft keyboard never hides the input */
     .lobby { top: var(--vvt, 0px); bottom: auto; left: 0; right: 0; width: auto; height: var(--vvh, 100dvh);
              padding: 0; background: none; box-shadow: none; border-radius: 0; }
@@ -148,6 +150,39 @@
   .keycard .label { font: 700 .66rem/1.3 var(--font-ui); letter-spacing: .14em; text-transform: uppercase; color: #F3DCD8; }
   .keycard .room { font: 600 2.6rem/1 var(--font-display); font-variant-numeric: lining-nums; margin: .45rem 0 .5rem; }
   .keycard .kid { font: 500 .78rem/1.4 var(--font-ui); color: #F3DCD8; }
+  /* the moment the key is handed over: it drops in on a brass cord, swings and settles; the eyelet catches the light */
+  .keycard { margin-top: 2.4rem; transform-origin: 50% -28px; animation: key-drop 1.5s cubic-bezier(.22,.9,.3,1) both; }
+  .keycard::after { content: ""; position: absolute; left: 50%; top: -28px; width: 2px; height: 41px; margin-left: -1px;
+                    background: linear-gradient(#D9B97A, var(--brass)); }
+  .keycard::before { animation: glint 1.1s ease-out 1s both; }
+  @keyframes key-drop {
+    0%   { transform: translateY(-56px) rotate(-14deg); opacity: 0; }
+    30%  { transform: translateY(5px) rotate(8deg); opacity: 1; }
+    50%  { transform: translateY(0) rotate(-5deg); }
+    68%  { transform: rotate(2.5deg); }
+    84%  { transform: rotate(-1deg); }
+    100% { transform: rotate(0); }
+  }
+  @keyframes glint {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(242, 207, 122, 0); }
+    35%      { box-shadow: 0 0 0 4px rgba(242, 207, 122, .8), 0 0 16px 7px rgba(242, 207, 122, .55); }
+  }
+  /* ... and a window of the hotel behind the concierge lights up */
+  #roomLight { transition: fill 1.4s ease .6s; }
+  #roomLight.lit { fill: #F2CF7A; filter: drop-shadow(0 0 8px #F2CF7A); }
+
+  /* the empty paper below the first messages: a faint crest that fades once the conversation needs the room */
+  .paper { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .paper #log { position: relative; z-index: 1; }
+  .crest { position: absolute; left: 0; right: 0; bottom: 1.5rem; display: grid; justify-items: center; gap: .55rem;
+           pointer-events: none; transition: opacity .5s ease; }
+  .crest svg { width: 96px; height: 96px; }
+  .crest .ring { fill: none; stroke: var(--brass); opacity: .6; }
+  .crest text { font-family: var(--font-display); fill: var(--aubergine); opacity: .32; }
+  .crest p { margin: 0; padding: 0 1.2rem; text-align: center; color: var(--text-muted);
+             font: italic 400 .98rem/1.35 var(--font-display); }
+  .crest.faded { opacity: 0; }
+  @media (max-height: 640px) { .crest { display: none; } }
 
   /* privacy receipt: a hotel slip */
   .receipt { background: #fff; border: 1px solid var(--rule-on-paper); border-radius: 2px; padding: 1rem 1.1rem; font-size: .9rem; color: var(--text); }
@@ -174,6 +209,26 @@
   .round svg { width: 20px; height: 20px; }
   .round:disabled { opacity: .5; cursor: default; }
   .round:focus-visible { outline: 3px solid var(--focus-on-paper); outline-offset: 2px; }
+  /* recording: the mic turns carmine and pulses until the guest clicks again (or 15 s pass) */
+  #mic.rec { background: var(--accent); border-color: var(--accent); color: var(--ivory); animation: rec-pulse 1.2s ease-in-out infinite; }
+  @keyframes rec-pulse { 50% { box-shadow: 0 0 0 6px rgb(149 47 67 / .24); } }
+  #mic.wait svg { opacity: .35; }
+
+  /* "Are you still there?": an ivory card on the dimmed wall, counting down to a cleared conversation */
+  #idle { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1rem;
+          background: rgb(28 18 26 / .62); backdrop-filter: blur(3px); }
+  #idle[hidden] { display: none; }
+  #idle .box { width: min(420px, 100%); background: var(--paper); color: var(--ink-brown); text-align: center;
+               padding: 2rem 1.6rem 1.6rem; border-top: 3px solid var(--brass); border-radius: 3px;
+               box-shadow: 0 24px 60px rgb(0 0 0 / .45); display: grid; gap: .7rem; animation: idle-in .35s ease-out; }
+  #idle h2 { margin: 0; font: 500 1.7rem/1.15 var(--font-display); color: var(--sign); }
+  #idle .count { font: 500 4.2rem/1 var(--font-display); color: var(--accent); font-variant-numeric: lining-nums tabular-nums; }
+  #idle p { margin: 0; font-size: .95rem; color: var(--text-muted); }
+  #idle button { margin-top: .5rem; min-height: 56px; font: 600 1.1rem var(--font-ui); border-radius: 3px; cursor: pointer;
+                 border: 2px solid var(--sign); background: var(--sign); color: var(--ivory); box-shadow: 0 2px 0 #1c1320; }
+  #idle button:focus-visible { outline: 3px solid var(--focus-on-paper); outline-offset: 3px; }
+  @keyframes idle-in { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { #mic.rec, #idle .box { animation: none; } }
   footer { text-align: center; font-size: .78rem; color: var(--text-muted); padding-top: .55rem; }
   footer a { color: var(--text); }
   #log { overscroll-behavior: contain; }
@@ -188,18 +243,18 @@
                       width: 100%; max-width: 860px; height: 100dvh; margin: 0 auto; }
 </style>
 </head>
-<body class="wall show-meta">
+<body class="wall">
 <h1 class="sr-only">Grand Apertus Hotel, Basel: the Night Concierge</h1>
 
 <div class="scene" id="scene">
-  <div class="scene-art" aria-hidden="true">
-    <p class="est tag-label">Est. 2026 · Basel</p>
-    <svg class="wordmark" viewBox="0 45 1000 230" focusable="false">
+  <div class="scene-art">
+    <p class="est tag-label" aria-hidden="true">Est. 2026 · Basel</p>
+    <svg class="wordmark" viewBox="0 45 1000 230" focusable="false" aria-hidden="true">
       <defs><path id="arc" d="M 70 250 Q 500 60 930 250"/></defs>
       <text font-size="128"><textPath href="#arc" startOffset="50%" text-anchor="middle" textLength="852" lengthAdjust="spacing">GRAND APERTUS</textPath></text>
       <path d="M 70 270 Q 500 80 930 270" fill="none" stroke="#BE995C" stroke-width="1.6" pathLength="100" stroke-dasharray="0 9 82 9"/>
     </svg>
-    <p class="hotel-word"><span>HOTEL</span></p>
+    <p class="hotel-word" aria-hidden="true"><span>HOTEL</span></p>
     <svg class="hotel" viewBox="0 60 1200 500" preserveAspectRatio="xMidYMax meet" aria-hidden="true" focusable="false">
     <defs><linearGradient id="fadeX"><stop offset="0" stop-color="#000"/><stop offset=".17" stop-color="#fff"/><stop offset=".83" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
     <mask id="edges" maskUnits="userSpaceOnUse" x="0" y="0" width="1200" height="560"><rect width="1200" height="560" fill="url(#fadeX)"/></mask></defs>
@@ -299,7 +354,7 @@
     <rect x="664" y="335" width="16" height="28" fill="#4B2634"/>
     <rect x="520" y="381" width="16" height="28" fill="#4B2634"/>
     <rect x="556" y="381" width="16" height="28" fill="#4B2634"/>
-    <rect x="592" y="381" width="16" height="28" fill="#4B2634"/>
+    <rect id="roomLight" x="592" y="381" width="16" height="28" fill="#4B2634"/>
     <rect x="628" y="381" width="16" height="28" fill="#4B2634"/>
     <rect x="664" y="381" width="16" height="28" fill="#4B2634"/>
     <rect x="520" y="427" width="16" height="28" fill="#F2CF7A"/>
@@ -317,9 +372,9 @@
     <g fill="#F2CF7A"><circle cx="540" cy="491" r="5"/><circle cx="660" cy="491" r="5"/></g>
     <rect x="566" y="519" width="68" height="6" fill="#F5E8CF" opacity=".55"/>
     </g></svg>
+    <button type="button" class="enter" id="enter">Enter the lobby<span aria-hidden="true">↓</span></button>
   </div>
   <div class="shade"></div>
-  <button type="button" class="enter" id="enter">Enter the lobby<span aria-hidden="true">↓</span></button>
 </div>
 <div class="track" aria-hidden="true"></div>
 
@@ -328,8 +383,8 @@
       <header>
         <div class="toolbar">
           <div class="tools">
-            <button type="button" class="tool" id="metaToggle" aria-pressed="true" title="Show what the system checked for each reply">Details</button>
-            <label class="tool" title="Play recorded voice replies"><input type="checkbox" id="voice">Voice</label>
+            <button type="button" class="tool" id="metaToggle" aria-pressed="false" title="Show what the system checked for each reply">Details</button>
+            <label class="tool" title="Read replies aloud with a voice on this device"><input type="checkbox" id="voice">Voice</label>
           </div>
         </div>
         <div class="hero-text">
@@ -339,7 +394,17 @@
         </div>
       </header>
 
-      <div id="log" aria-live="polite"></div>
+      <div class="paper">
+        <div class="crest" id="crest" aria-hidden="true">
+          <svg viewBox="0 0 120 120" focusable="false">
+            <circle class="ring" cx="60" cy="60" r="56" stroke-width="1.3"/><circle class="ring" cx="60" cy="60" r="50" stroke-width=".6"/>
+            <text x="60" y="71" text-anchor="middle" font-size="34" font-weight="500">GA</text>
+            <text x="60" y="92" text-anchor="middle" font-size="7" letter-spacing="2.4">BASEL · MMXXVI</text>
+          </svg>
+          <p>No name. No room number. Your passkey or card is enough.</p>
+        </div>
+        <div id="log" aria-live="polite"></div>
+      </div>
 
       <div class="composer">
         <form id="form">
@@ -364,6 +429,15 @@
   </span>
 </a>
 
+<div id="idle" hidden role="alertdialog" aria-modal="true" aria-labelledby="idle-title" aria-describedby="idle-text">
+  <div class="box">
+    <h2 id="idle-title"></h2>
+    <div class="count" id="idle-count" aria-hidden="true"></div>
+    <p id="idle-text"></p>
+    <button type="button" id="idle-stay"></button>
+  </div>
+</div>
+
 <script src="/static/webauthn.js"></script>
 <script>
 const log = document.getElementById("log");
@@ -377,7 +451,16 @@ const ICONS = {
 };
 
 function scrollDown() { log.scrollTop = log.scrollHeight; }
-function put(el) { log.appendChild(el); scrollDown(); return el; }
+// The crest under the first messages steps aside once the conversation reaches it.
+const crest = document.getElementById("crest");
+function fitCrest() {
+  const last = log.lastElementChild;
+  const used = last ? last.offsetTop + last.offsetHeight : 0;
+  // the crest belongs to the empty first screen: it steps aside with the guest's first message (the tiles go)
+  crest.classList.toggle("faded", !log.querySelector(".quick") || used > log.clientHeight - crest.offsetHeight - 24);
+}
+addEventListener("resize", fitCrest);
+function put(el) { log.appendChild(el); scrollDown(); fitCrest(); return el; }
 
 // Messages: guest bubbles on the right, concierge bubbles (with crest) on the left, notices centred.
 function add(cls, text) {
@@ -397,9 +480,39 @@ function typing() {
   return put(row);
 }
 
-function play(responseId) {
-  if (!document.getElementById("voice").checked) return;
-  new Audio(`/audio/${lang}/${responseId}.mp3`).play().catch(() => {});  // silently skip if no audio file
+// Voice output. Pre-recorded audio exists only for fixed texts (if generated); everything else is read by a voice
+// installed on this device. Only voices with localService: the reply never goes to a cloud speech service.
+const voiceBox = document.getElementById("voice");
+let voices = [];
+const noVoiceFor = new Set();
+if ("speechSynthesis" in window) {
+  const load = () => { voices = speechSynthesis.getVoices(); };
+  load(); speechSynthesis.onvoiceschanged = load;
+}
+function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+
+function speakText(text) {
+  if (!("speechSynthesis" in window)) return;
+  const v = voices.filter(v => v.localService).find(v => v.lang.toLowerCase().replace("_", "-").startsWith(lang));
+  if (!v) {
+    if (!noVoiceFor.has(lang)) { noVoiceFor.add(lang); notice(`No voice for "${lang}" on this device; replies are not read aloud.`); }
+    return;
+  }
+  stopSpeaking();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v; u.lang = v.lang;
+  let done = false;
+  const end = () => { if (!done) { done = true; busy--; idleReset(); } };
+  u.onend = end; u.onerror = end;
+  busy++;  // no idle dialog while the concierge is talking
+  speechSynthesis.speak(u);
+}
+
+function play(r) {
+  if (!voiceBox.checked || !r.message) return;
+  if (r.message_source !== "apertus" && r.response_id)
+    new Audio(`/audio/${lang}/${r.response_id}.mp3`).play().catch(() => speakText(r.message));  // no file: local voice
+  else speakText(r.message);
 }
 
 // What the backend reported for this turn, shown as small chips under the reply ("Details" toggle).
@@ -424,7 +537,7 @@ function addMeta(r) {
 function say(r) {
   if (r.language) lang = r.language;
   add("msg bot", r.message);
-  if (r.message_source !== "apertus") play(r.response_id);  // pre-recorded audio exists only for fixed texts
+  play(r);
   addMeta(r);
   if (r.receipt) { showReceipt(r.receipt); sessionId = null; }
 }
@@ -434,7 +547,7 @@ function showReceipt(rc) {
   const fmt = v => Array.isArray(v) ? (v.length ? v.map(x => typeof x === "object" ? `${x.data} → ${x.to} (${x.chars} chars)` : x).join("; ") : "none") : v;
   const rows = [["Authentication", rc.authentication_method], ["Processed", rc.information_processed],
                 ["Removed before AI", rc.personal_data_detected_and_removed_before_ai], ["Sent externally", rc.transmitted_externally],
-                ["Retained", rc.retained], ["Deleted now", rc.deleted]];
+                ["AI on this machine", rc.ai_on_this_machine], ["Retained", rc.retained], ["Deleted now", rc.deleted]];
   d.innerHTML = `<h3>${ICONS.shield}Privacy receipt</h3><p class="lead">What happened to your data in this conversation.</p><dl></dl>`;
   const dl = d.querySelector("dl");
   for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = fmt(v); dl.append(dt, dd); }
@@ -448,12 +561,18 @@ function showKey(result) {
   k.querySelector(".room").textContent = `Room ${result.room}`;
   k.querySelector(".kid").textContent = `Digital key ${result.key_id} · your old key no longer works`;
   put(k);
+  document.getElementById("roomLight").classList.add("lit");  // a window lights up in the hotel behind the desk
+  return k;
 }
 
 async function finishVerified(v) {
   const done = await api("/api/actions/execute", { session_id: sessionId, token: v.token });
-  if (done.result) showKey(done.result);
+  if (!done.result) return say(done);
+  const k = showKey(done.result);
+  // let the key arrive on its own first; then the confirmation and the receipt, with the key kept in view
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) await new Promise(r => setTimeout(r, 1600));
   say(done);
+  log.scrollTop = k.offsetTop - 44;  // room for the brass cord above the tag
 }
 
 // After a verification attempt: success -> execute; retry -> offer the same choice again; else final message.
@@ -480,7 +599,8 @@ function credentialChoice(methods, options, preferred) {
     let cred;
     try {
       if (!options) options = (await api("/api/auth/options", { session_id: sessionId })).auth_options;
-      cred = await getPasskey(options);
+      busy++;  // the OS passkey dialog / phone QR scan takes a while and produces no page events
+      try { cred = await getPasskey(options); } finally { busy--; idleReset(); }
     }
     catch (e) { notice(`Passkey prompt cancelled (${e.name}).`); lock(false); return; }
     try { box.remove(); await handleVerify(await api("/api/auth/verify", { session_id: sessionId, credential: cred }), methods); }
@@ -528,8 +648,9 @@ async function send(text) {
   document.querySelectorAll(".quick").forEach(q => q.remove());
   add("msg me", text);
   const t = typing();
+  dirty = true; busy++;
   try {
-    const r = await api("/api/message", { text, session_id: sessionId });
+    const r = await api("/api/message", { text, session_id: sessionId }).finally(() => { busy--; idleReset(); });
     t.remove();
     sessionId = r.receipt ? null : r.session_id;
     say(r);
@@ -547,22 +668,101 @@ document.getElementById("form").onsubmit = (ev) => {
   input.value = ""; send(text);
 };
 
-// Optional local speech input: records ~8 s, sends to our own server, audio is discarded after transcription.
+// Optional local speech input (Whisper on our own server; audio is discarded after transcription).
+// Click to talk, click again to stop (or stop after MAX_REC_MS); the transcript is sent like a typed message.
 const mic = document.getElementById("mic");
+const MAX_REC_MS = 15000;
+let rec = null, recTimer = null;
+const micState = (cls, label) => {
+  mic.classList.toggle("rec", cls === "rec"); mic.classList.toggle("wait", cls === "wait");
+  mic.title = label; mic.setAttribute("aria-label", label);
+};
 fetch("/api/status").then(r => r.json()).then(s => { mic.hidden = !s.speech_available; });
 mic.onclick = async () => {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const rec = new MediaRecorder(stream); const chunks = [];
-  rec.ondataavailable = e => chunks.push(e.data);
+  if (rec) { rec.stop(); return; }  // second click: stop and send
+  stopSpeaking();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { notice(`Microphone not available (${e.name}).`); return; }
+  const chunks = [];
+  rec = new MediaRecorder(stream);
+  const type = rec.mimeType;
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   rec.onstop = async () => {
+    clearTimeout(recTimer); rec = null;
     stream.getTracks().forEach(t => t.stop());
-    const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type: rec.mimeType }) });
-    chunks.length = 0;
-    if (r.ok) document.getElementById("text").value = (await r.json()).text;
-    mic.disabled = false; mic.title = "Speak (processed locally)";
+    micState("wait", "Listening back..."); mic.disabled = true;
+    try {
+      const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type }) });
+      chunks.length = 0;
+      const text = r.ok ? ((await r.json()).text || "").trim() : "";
+      if (text) { document.getElementById("text").value = text; document.getElementById("form").requestSubmit(); }
+      else notice(r.ok ? "Didn't catch that, please try again." : `Speech error (${r.status}).`);
+    } catch (e) { notice(`Speech error: ${e.message}`); }
+    finally { busy--; idleReset(); mic.disabled = false; micState("", "Speak (processed locally)"); }
   };
-  mic.disabled = true; mic.title = "Recording..."; rec.start(); setTimeout(() => rec.stop(), 8000);
+  busy++;  // no idle dialog while the guest is speaking or the audio is transcribed
+  rec.start(); micState("rec", "Stop and send");
+  recTimer = setTimeout(() => rec && rec.stop(), MAX_REC_MS);
 };
+
+// ---- Idle timeout: after IDLE_WARN s without activity ask "are you still there?", after IDLE_END s end the session
+// on the server and clear the chat, so the next person at the screen sees nothing of the previous guest.
+const IDLE_WARN = 30, IDLE_END = 60;
+const IDLE_TEXT = {
+  en: ["Are you still there?", "For your privacy, this conversation will be cleared in a moment.", "Yes, I'm still here"],
+  de: ["Sind Sie noch da?", "Zum Schutz Ihrer Privatsphäre wird dieses Gespräch gleich gelöscht.", "Ja, ich bin noch da"],
+  fr: ["Êtes-vous toujours là ?", "Pour protéger votre vie privée, cette conversation sera bientôt effacée.", "Oui, je suis là"],
+  it: ["È ancora qui?", "Per la sua privacy, questa conversazione verrà cancellata a breve.", "Sì, sono ancora qui"],
+};
+let dirty = false, busy = 0, lastActivity = Date.now();
+const idleBox = document.getElementById("idle"), idleCount = document.getElementById("idle-count");
+const lobbyEl = document.getElementById("lobby");
+
+function idleReset() { lastActivity = Date.now(); }
+
+function idleShow() {
+  const [title, text, stay] = IDLE_TEXT[lang] || IDLE_TEXT.en;
+  document.getElementById("idle-title").textContent = title;
+  document.getElementById("idle-text").textContent = text;
+  document.getElementById("idle-stay").textContent = stay;
+  idleBox.hidden = false; lobbyEl.setAttribute("aria-hidden", "true");
+  document.getElementById("idle-stay").focus();
+}
+
+function idleHide() { idleBox.hidden = true; lobbyEl.removeAttribute("aria-hidden"); }
+
+function idleStay() {
+  idleHide(); idleReset();
+  if (sessionId) api("/api/session/ping", { session_id: sessionId }).catch(() => { sessionId = null; });
+  document.getElementById("text").focus();
+}
+
+function clearChat() {
+  idleHide(); stopSpeaking();
+  if (sessionId) api("/api/session/end", { session_id: sessionId }).catch(() => {});
+  sessionId = null; lang = "en"; dirty = false; idleReset();
+  log.replaceChildren();
+  document.getElementById("text").value = "";
+  document.getElementById("roomLight")?.classList.remove("lit");
+  greet();
+}
+
+document.getElementById("idle-stay").onclick = idleStay;
+idleBox.addEventListener("keydown", (e) => { if (e.key === "Escape") idleStay(); });
+// Any interaction counts as activity, but not while the dialog is open: there only the button keeps the session.
+for (const ev of ["keydown", "input", "pointerdown", "touchstart", "wheel"])
+  document.addEventListener(ev, () => { if (idleBox.hidden) idleReset(); }, { passive: true, capture: true });
+
+setInterval(() => {
+  if (!dirty || busy) { idleReset(); return; }
+  const idle = (Date.now() - lastActivity) / 1000;
+  if (idle >= IDLE_END) return clearChat();
+  if (idle >= IDLE_WARN) {
+    if (idleBox.hidden) idleShow();
+    idleCount.textContent = Math.ceil(IDLE_END - idle);
+  }
+}, 250);
 
 // "Details" toggle: show or hide what the backend checked for each reply.
 const metaToggle = document.getElementById("metaToggle");
@@ -570,11 +770,13 @@ metaToggle.onclick = () => {
   const on = document.body.classList.toggle("show-meta");
   metaToggle.setAttribute("aria-pressed", String(on));
 };
-const voiceToggle = document.getElementById("voice");
-voiceToggle.onchange = () => voiceToggle.parentElement.setAttribute("aria-pressed", String(voiceToggle.checked));
+voiceBox.onchange = () => {
+  voiceBox.parentElement.setAttribute("aria-pressed", String(voiceBox.checked));
+  // iOS/Safari allow speech only after a user gesture: unlock it here
+  if (voiceBox.checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  if (!voiceBox.checked) stopSpeaking();
+};
 
-
-add("msg bot", "Good evening, and welcome to the Grand Apertus. I'm your night concierge. How can I help you?");
 // Quick actions as tiles; each sends a normal guest message (the backend still decides everything).
 const TILES = [
   ["key", "Room key", "Not working", "My key card stopped working", true],
@@ -586,14 +788,19 @@ const TILE_ICONS = {
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>',
   phone: ICONS.passkey, shield: ICONS.shield, staff: ICONS.staff,
 };
-const quick = document.createElement("div"); quick.className = "quick";
-for (const [icon, title, sub, text, hero] of TILES) {
-  const b = document.createElement("button"); b.type = "button"; if (hero) b.className = "hero";
-  b.innerHTML = TILE_ICONS[icon] + "<b></b><span></span>";
-  b.querySelector("b").textContent = title; b.querySelector("span").textContent = sub;
-  b.setAttribute("aria-label", text); b.onclick = () => send(text); quick.appendChild(b);
+// The opening of every conversation: on load, and again after the idle timeout cleared the previous one.
+function greet() {
+  add("msg bot", "Good evening, and welcome to the Grand Apertus. I'm your night concierge. How can I help you?");
+  const quick = document.createElement("div"); quick.className = "quick";
+  for (const [icon, title, sub, text, hero] of TILES) {
+    const b = document.createElement("button"); b.type = "button"; if (hero) b.className = "hero";
+    b.innerHTML = TILE_ICONS[icon] + "<b></b><span></span>";
+    b.querySelector("b").textContent = title; b.querySelector("span").textContent = sub;
+    b.setAttribute("aria-label", text); b.onclick = () => send(text); quick.appendChild(b);
+  }
+  put(quick);
 }
-put(quick);
+greet();
 
 // ---- The focus pull: scroll position -> progress, three layers --------------------------------
 // --p  0..1 along the track: blur, darkening and shift of the title scene (CSS)
