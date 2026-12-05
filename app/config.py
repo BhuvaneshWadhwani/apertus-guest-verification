@@ -32,7 +32,8 @@ DB_PATH = os.getenv("DB_PATH", str(ROOT / "data" / "hotel.db"))
 SEED_FILE = ROOT / "data" / "synthetic" / "reservations.json"
 
 # Lifetimes (seconds) and limits
-SESSION_TTL = int(os.getenv("SESSION_TTL", "300"))
+SESSION_TTL = int(os.getenv("SESSION_TTL", "300"))     # idle timeout: renewed on every guest action
+SESSION_MAX = int(os.getenv("SESSION_MAX", "1800"))    # absolute cap, however active the session is
 CHALLENGE_TTL = int(os.getenv("CHALLENGE_TTL", "120"))
 TOKEN_TTL = int(os.getenv("TOKEN_TTL", "60"))
 MAX_FAILED_ATTEMPTS = int(os.getenv("MAX_FAILED_ATTEMPTS", "3"))  # per session, then escalate

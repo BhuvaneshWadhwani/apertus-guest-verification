@@ -22,6 +22,11 @@ data/auth_secret
 finetuning/train.jsonl
 finetuning/hf_guide.ipynb
 
+# phone demo (scripts/demo_phone.ps1)
+data/tunnel*.log
+data/tunnel.pid
+data/last_rp_id.txt
+
 # LaTeX build files
 report/*.aux
 report/*.log

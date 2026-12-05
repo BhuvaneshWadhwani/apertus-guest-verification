@@ -18,6 +18,7 @@
   input[type=text] { flex: 1; padding: .6rem; border: 1px solid #c8cdd6; border-radius: 8px; font: inherit; }
   button { padding: .55rem .9rem; border: 0; border-radius: 8px; background: #2b5cd6; color: #fff; font: inherit; cursor: pointer; }
   button.secondary { background: #e4e7ee; color: #1d2433; }
+  #mic.rec { background: #c62828; color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
   .receipt { background: #fff; border: 1px solid #b9d3b9; border-left: 4px solid #3a8a3a; border-radius: 8px; padding: .6rem .9rem; font-size: .85rem; }
   .receipt h3 { margin: .2rem 0 .4rem; font-size: .95rem; }
@@ -36,6 +37,15 @@
                 border: 2px solid #1d2433; border-radius: 10px; text-transform: uppercase; }
   .card input.pin { width: 7ch; letter-spacing: .4em; }
   .status { font-size: 1.1rem; font-weight: 600; color: #8a1c1c; min-height: 1.4em; }
+  /* "Are you still here?" dialog (idle timeout) */
+  #idle { position: fixed; inset: 0; background: rgba(20, 26, 40, .55); display: grid; place-items: center; padding: 1rem; }
+  #idle[hidden] { display: none; }
+  #idle .box { background: #fff; border-radius: 16px; padding: 1.5rem; max-width: 420px; width: 100%; text-align: center;
+               box-shadow: 0 10px 40px rgba(0,0,0,.25); display: grid; gap: .8rem; }
+  #idle h2 { margin: 0; font-size: 1.4rem; }
+  #idle p { margin: 0; color: #445; }
+  #idle .count { font: 700 3rem/1 system-ui, sans-serif; color: #2b5cd6; }
+  #idle button { min-height: 56px; font-size: 1.2rem; font-weight: 600; border-radius: 12px; }
   body.kiosk { font-size: 20px; max-width: 760px; }
   body.kiosk .msg { font-size: 1.2rem; }
 </style>
@@ -54,6 +64,15 @@
 
 <footer>Front desk: <a href="/checkin">check-in / passkey + recovery card</a> · <a href="/?kiosk=1">lobby kiosk mode</a> · <a href="/api/status">status &amp; metrics</a></footer>
 
+<div id="idle" hidden role="alertdialog" aria-modal="true" aria-labelledby="idle-title" aria-describedby="idle-text">
+  <div class="box">
+    <h2 id="idle-title"></h2>
+    <div class="count" id="idle-count" aria-hidden="true"></div>
+    <p id="idle-text"></p>
+    <button type="button" id="idle-stay"></button>
+  </div>
+</div>
+
 <script src="/static/webauthn.js"></script>
 <script>
 const log = document.getElementById("log");
@@ -61,15 +80,52 @@ let sessionId = null, lang = "en";
 
 function add(cls, text) { const d = document.createElement("div"); d.className = cls; d.textContent = text; log.appendChild(d); d.scrollIntoView(); return d; }
 
-function play(responseId) {
-  if (!document.getElementById("voice").checked) return;
-  new Audio(`/audio/${lang}/${responseId}.mp3`).play().catch(() => {});  // silently skip if no audio file
+// Voice output. Pre-recorded audio (ElevenLabs, scripts/generate_audio.py) exists only for fixed texts, if generated.
+// Everything else is read by a voice installed on this device: only voices with localService, so the reply text
+// is never sent to a cloud speech service (Chrome's "Google ..." voices are online and are skipped).
+const voiceBox = document.getElementById("voice");
+let voices = [];
+const noVoiceFor = new Set();
+if ("speechSynthesis" in window) {
+  const load = () => { voices = speechSynthesis.getVoices(); };
+  load(); speechSynthesis.onvoiceschanged = load;
+}
+voiceBox.onchange = () => {  // iOS/Safari only allow speech after a user gesture: unlock it here
+  if (voiceBox.checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  if (!voiceBox.checked) stopSpeaking();
+};
+
+function stopSpeaking() { if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+
+function speakText(text) {
+  if (!("speechSynthesis" in window)) return;
+  const local = voices.filter(v => v.localService);
+  const v = local.find(v => v.lang.toLowerCase().replace("_", "-").startsWith(lang));
+  if (!v) {
+    if (!noVoiceFor.has(lang)) { noVoiceFor.add(lang); add("meta", `No local voice for "${lang}" on this device; replies are not read aloud.`); }
+    return;
+  }
+  stopSpeaking();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v; u.lang = v.lang;
+  let done = false;
+  const end = () => { if (!done) { done = true; busy--; idleReset(); } };
+  u.onend = end; u.onerror = end;
+  busy++;  // no idle dialog while the concierge is talking
+  speechSynthesis.speak(u);
+}
+
+function play(r) {
+  if (!voiceBox.checked || !r.message) return;
+  if (r.message_source !== "apertus" && r.response_id) {
+    new Audio(`/audio/${lang}/${r.response_id}.mp3`).play().catch(() => speakText(r.message));  // no file -> local voice
+  } else speakText(r.message);
 }
 
 function say(r) {
   if (r.language) lang = r.language;
   add("msg bot", r.message);
-  if (r.message_source !== "apertus") play(r.response_id);  // pre-recorded audio exists only for fixed texts
+  play(r);
   const meta = [r.route && `route: ${r.route}`, r.intent && `intent: ${r.intent}`, r.required_auth && `auth: ${r.required_auth}`,
                 r.llm_calls !== undefined && `Apertus calls: ${r.llm_calls}`, r.message_source && `reply: ${r.message_source}`,
                 r.circumstances && r.circumstances.length && `circumstances: ${r.circumstances.join(", ")}`,
@@ -120,7 +176,8 @@ function credentialChoice(methods, options, preferred) {
     let cred;
     try {
       if (!options) options = (await api("/api/auth/options", { session_id: sessionId })).auth_options;
-      cred = await getPasskey(options);
+      busy++;  // the OS passkey dialog / phone QR scan takes a while and produces no page events
+      try { cred = await getPasskey(options); } finally { busy--; idleReset(); }
     }
     catch (e) { add("meta", `Passkey prompt cancelled (${e.name}).`); lock(false); return; }
     try { box.remove(); await handleVerify(await api("/api/auth/verify", { session_id: sessionId, credential: cred }), methods); }
@@ -168,8 +225,9 @@ document.getElementById("form").onsubmit = async (ev) => {
   ev.preventDefault();
   const input = document.getElementById("text"); const text = input.value.trim(); if (!text) return;
   input.value = ""; add("msg me", text);
+  dirty = true; busy++;
   try {
-    const r = await api("/api/message", { text, session_id: sessionId });
+    const r = await api("/api/message", { text, session_id: sessionId }).finally(() => { busy--; idleReset(); });
     sessionId = r.receipt ? null : r.session_id;
     say(r);
     if (r.required_auth === "credential" && !r.receipt) credentialChoice(r.methods, r.auth_options, r.preferred_method);
@@ -179,25 +237,98 @@ document.getElementById("form").onsubmit = async (ev) => {
   }
 };
 
-// Optional local speech input: records ~8 s, sends to our own server, audio is discarded after transcription.
+// Optional local speech input (Whisper on our own server; audio is discarded after transcription).
+// Click to talk, click again to stop (or stop after MAX_REC_MS); the transcript is sent like a typed message.
 const mic = document.getElementById("mic");
+const MAX_REC_MS = 15000;
+let rec = null, recTimer = null;
 fetch("/api/status").then(r => r.json()).then(s => { mic.hidden = !s.speech_available; });
 mic.onclick = async () => {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const rec = new MediaRecorder(stream); const chunks = [];
-  rec.ondataavailable = e => chunks.push(e.data);
+  if (rec) { rec.stop(); return; }  // second click: stop and send
+  stopSpeaking();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { add("meta", `Microphone not available (${e.name}).`); return; }
+  const chunks = [];
+  rec = new MediaRecorder(stream);
+  const type = rec.mimeType;
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   rec.onstop = async () => {
+    clearTimeout(recTimer); rec = null;
     stream.getTracks().forEach(t => t.stop());
-    const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type: rec.mimeType }) });
-    chunks.length = 0;
-    if (r.ok) document.getElementById("text").value = (await r.json()).text;
-    mic.disabled = false; mic.textContent = "🎤";
+    mic.classList.remove("rec"); mic.textContent = "…"; mic.disabled = true;
+    try {
+      const r = await fetch("/api/transcribe", { method: "POST", body: new Blob(chunks, { type }) });
+      chunks.length = 0;
+      const text = r.ok ? ((await r.json()).text || "").trim() : "";
+      if (text) { document.getElementById("text").value = text; document.getElementById("form").requestSubmit(); }
+      else add("meta", r.ok ? "Didn't catch that, please try again." : `Speech error (${r.status}).`);
+    } catch (e) { add("meta", `Speech error: ${e.message}`); }
+    finally { busy--; idleReset(); mic.disabled = false; mic.textContent = "🎤"; }
   };
-  mic.disabled = true; mic.textContent = "● rec"; rec.start(); setTimeout(() => rec.stop(), 8000);
+  busy++;  // no idle dialog while the guest is speaking or the audio is transcribed
+  rec.start(); mic.classList.add("rec"); mic.textContent = "■ stop";
+  recTimer = setTimeout(() => rec && rec.stop(), MAX_REC_MS);
 };
 
+// ---- Idle timeout: after IDLE_WARN of no activity ask "are you still here?", after IDLE_END end the session on
+// the server and clear the chat, so the next person at the kiosk sees nothing of the previous guest.
+const IDLE_WARN = 30, IDLE_END = 60;   // seconds
+const IDLE_TEXT = {
+  en: ["Are you still there?", "For your privacy, this conversation will be cleared in", "Yes, I'm still here"],
+  de: ["Sind Sie noch da?", "Zum Schutz Ihrer Privatsphäre wird dieses Gespräch gelöscht in", "Ja, ich bin noch da"],
+  fr: ["Êtes-vous toujours là ?", "Pour protéger votre vie privée, cette conversation sera effacée dans", "Oui, je suis là"],
+  it: ["È ancora qui?", "Per la sua privacy, questa conversazione verrà cancellata tra", "Sì, sono ancora qui"],
+};
+let dirty = false, busy = 0, lastActivity = Date.now();
+const idleBox = document.getElementById("idle"), idleCount = document.getElementById("idle-count");
+
+function idleReset() { lastActivity = Date.now(); }
+
+function idleShow() {
+  const [title, text, stay] = IDLE_TEXT[lang] || IDLE_TEXT.en;
+  document.getElementById("idle-title").textContent = title;
+  document.getElementById("idle-text").textContent = `${text} …`;
+  document.getElementById("idle-stay").textContent = stay;
+  idleBox.hidden = false;
+  document.getElementById("idle-stay").focus();
+}
+
+function idleStay() {
+  idleBox.hidden = true; idleReset();
+  if (sessionId) api("/api/session/ping", { session_id: sessionId }).catch(() => { sessionId = null; });
+  document.getElementById("text").focus();
+}
+
+function clearChat() {
+  idleBox.hidden = true; stopSpeaking();
+  if (sessionId) api("/api/session/end", { session_id: sessionId }).catch(() => {});
+  sessionId = null; lang = "en"; dirty = false; idleReset();
+  log.replaceChildren();
+  document.getElementById("text").value = "";
+  greet();
+}
+
+document.getElementById("idle-stay").onclick = idleStay;
+idleBox.addEventListener("keydown", (e) => { if (e.key === "Escape") idleStay(); });
+// Any interaction with the page counts as activity (but not while the dialog is open: only the button keeps the session).
+for (const ev of ["keydown", "input", "pointerdown", "touchstart", "wheel"])
+  document.addEventListener(ev, () => { if (idleBox.hidden) idleReset(); }, { passive: true, capture: true });
+
+setInterval(() => {
+  if (!dirty || busy) { idleReset(); return; }
+  const idle = (Date.now() - lastActivity) / 1000;
+  if (idle >= IDLE_END) return clearChat();
+  if (idle >= IDLE_WARN) {
+    if (idleBox.hidden) idleShow();
+    idleCount.textContent = Math.ceil(IDLE_END - idle);
+  }
+}, 250);
+
+function greet() { add("msg bot", "Good evening. I'm the night concierge. How can I help you?"); }
+
 if (new URLSearchParams(location.search).has("kiosk")) document.body.classList.add("kiosk");
-add("msg bot", "Good evening. I'm the night concierge. How can I help you?");
+greet();
 </script>
 </body>
 </html>

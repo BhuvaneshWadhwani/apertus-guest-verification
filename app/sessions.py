@@ -50,9 +50,18 @@ enrollments = TTLStore()   # pending passkey registrations at check-in
 
 def new_session() -> tuple[str, dict]:
     sid = secrets.token_urlsafe(16)
-    session = {"events": [], "failed_attempts": 0}
+    session = {"events": [], "failed_attempts": 0, "created": now()}
     sessions.put(sid, session, config.SESSION_TTL)
     return sid, session
+
+
+def touch(sid: str, session: dict) -> bool:
+    """Renew the idle timeout of an active session. Returns False (and deletes it) once SESSION_MAX is reached."""
+    if now() - session.get("created", now()) >= config.SESSION_MAX:
+        end_session(sid)
+        return False
+    sessions.put(sid, session, config.SESSION_TTL)
+    return True
 
 
 def log_event(session: dict, kind: str, **data) -> None:

@@ -113,8 +113,10 @@ earlier hand-over to staff, never access.
 | In-memory TTL store | Sessions, conversation context, challenges, tokens: expire automatically, gone on restart |
 | Plain HTML/JS | Guest concierge page and simulated front-desk page |
 | pytest | Security, privacy, orchestration and recovery tests |
-| *Optional:* faster-whisper (Whisper base, INT8) | Local speech-to-text; audio never leaves the server |
-| *Optional:* ElevenLabs | Pre-generated voice lines for the fixed texts only |
+| *Optional:* faster-whisper (Whisper `small` recommended, INT8 on CPU) | Local speech-to-text; audio never leaves the server |
+| *Optional:* browser speech synthesis (local voices only) | Reads every reply aloud on the device; text is not sent to a cloud speech service |
+| *Optional:* ElevenLabs | Pre-generated voice lines for the fixed texts only (used if present) |
+| *Demo:* cloudflared or ngrok | Public HTTPS tunnel so passkeys work on a real phone (`scripts/demo_phone.ps1`) |
 | *Prepared:* Hugging Face TRL + PEFT | LoRA fine-tuning of Apertus on synthetic orchestration data (`finetuning/`) |
 
 ## Feature status
@@ -125,6 +127,7 @@ earlier hand-over to staff, never access.
 - [x] Rule floor (model can only tighten), reply guardrail (no data requests, no secrets, no success claims), rules fallback on outage/invalid output
 - [x] Suspicious-request detection (model or rules) → audited, one verification attempt only, flagged in the staff ticket
 - [x] Temporary, redacted conversation context, deleted with the session and listed in the privacy receipt
+- [x] Idle timeout in the guest page: after 30 s without activity an "Are you still there?" dialog with a countdown; after 60 s the session is deleted on the server (`/api/session/end`) and the chat is cleared for the next guest (paused while a passkey prompt is open)
 - [x] Reuse of the existing Apertus client (`app/apertus.py`; backend and model switchable via env)
 - [x] Passkey enrollment at (simulated) check-in and discoverable-passkey login (no username)
 - [x] Challenge expiry and single use (replay protection), origin + RP ID checks, user verification required, signature counter
@@ -147,11 +150,12 @@ earlier hand-over to staff, never access.
 
 **Implemented but optional / not yet verified in a real browser or device**
 - [~] Browser UI (`frontend/`): server side is tested with a software authenticator; the browser flow has not been tested on real devices yet
-- [~] Voice input (`/api/transcribe`, needs `pip install faster-whisper`): code path present, not yet tested
+- [~] Voice input (`/api/transcribe`, needs `pip install faster-whisper`): click to talk, click to stop, transcript is sent as a message; audio decoded with PyAV directly (works with PyAV 15). Tried on Windows, not yet on phones
+- [~] Voice output: local device voices read every reply (Apertus and fixed texts); not yet tested on phones
 - [~] ElevenLabs audio (`scripts/generate_audio.py`): script present, no audio generated yet (needs a key)
 
 **Planned / open**
-- [ ] Cross-device sign-in from the guest's phone. The browser's built-in WebAuthn "use a phone" QR (hybrid transport) should cover this without custom QR code, but it needs HTTPS and a real domain. Not tested yet.
+- [ ] Cross-device sign-in from the guest's phone. The browser's built-in WebAuthn "use a phone" QR (hybrid transport) should cover this without custom QR code; it needs HTTPS and a real domain, which `scripts/demo_phone.ps1` provides. Not yet tested end to end.
 - [ ] Real door-lock integration (currently simulated: returns room + new key ID)
 - [ ] Staff authentication for front-desk endpoints beyond the optional shared `STAFF_TOKEN`
 - [ ] Fine-tuning run, if the evaluation keeps showing the gaps listed below
@@ -180,7 +184,7 @@ earlier hand-over to staff, never access.
 - **Data minimisation:** no names, documents or biometrics are stored. The database holds room, dates, public key,
   signature counter, recovery-card hashes and lockout counters, and a minimal audit log (no request text, no codes or PINs).
 - **Retention:** request text and the redacted conversation context exist only in memory for the session. Session,
-  challenge and token expire (5 min / 2 min / 1 min) or are deleted on completion. Passkeys and the recovery card are
+  challenge and token expire (5 min idle, at most 30 min / 2 min / 1 min) or are deleted on completion. Passkeys and the recovery card are
   revoked at checkout.
 - **Limits:** regex redaction does **not** guarantee anonymisation (e.g. free-form names in lowercase). The reply guardrail is
   pattern-based and can be too strict (the guest then gets a fixed text) or miss unusual phrasings; it does not affect
@@ -204,7 +208,7 @@ app/
   config.py        All settings (env / .env)
 frontend/          index.html (guest), checkin.html (front desk), webauthn.js
 data/synthetic/    reservations.json (seed), eval_requests.jsonl + eval_scenarios.jsonl (held-out evaluation)
-scripts/           evaluate.py (measurements, base vs fine-tuned), generate_audio.py (ElevenLabs)
+scripts/           demo_phone.ps1 (HTTPS tunnel for the phone demo), evaluate.py (measurements, base vs fine-tuned), generate_audio.py (ElevenLabs)
 finetuning/        scenarios.jsonl + generate_scenarios.py (synthetic data), build_dataset.py, train_lora.py + serve_vllm.py (HF Jobs), README
 tests/             pytest suite (scripted Apertus in conftest.py) + softkey.py (software passkey)
 assets/audio/      <lang>/<RESPONSE_ID>.mp3 (generated, git-ignored)
@@ -234,6 +238,50 @@ Use `localhost`, not `127.0.0.1`: WebAuthn requires the origin to match `ORIGIN`
 Without a usable model (no GPU, no API key) or with `ROUTING_MODE=rules_only` the app still works with rules and fixed texts.
 Test the Apertus connection with `python -m app.apertus "Hello"`.
 
+### Phone demo (real passkeys over HTTPS)
+Passkeys need HTTPS and a real domain, so `localhost` is not enough for a phone. `scripts/demo_phone.ps1` (Windows)
+opens a public HTTPS tunnel, sets `RP_ID`/`ORIGIN` to its URL and starts the app (no code changes, no app to install
+on the phone).
+
+**Requirements**
+- Python 3.10+ (the script creates `.venv` and installs `requirements.txt` on the first run).
+- An Apertus API key in `.env` (`APERTUS_API_KEY=...`) or `token.txt`; without it the app runs on rules and fixed texts only.
+- **cloudflared** (Cloudflare's tunnel client; no account needed for quick tunnels):
+  ```powershell
+  winget install --id Cloudflare.cloudflared --source winget   # once; then open a NEW terminal so it is on PATH
+  cloudflared --version                                         # check
+  ```
+  `--source winget` avoids the Microsoft Store source, which fails on some machines with a certificate error.
+  Alternative: ngrok with a free fixed domain (`winget install ngrok.ngrok`, then `ngrok config add-authtoken <token>`).
+- Optional voice input: `.venv\Scripts\pip install faster-whisper` and `WHISPER_MODEL=small` in `.env` (better for
+  German, Swiss German, French, Italian, Russian than `base`). The model is downloaded once (~460 MB), then runs offline.
+- Optional voice output: uses voices installed on the device (Windows: Settings → Time & language → Speech; add a
+  language pack for e.g. Russian). Only local voices are used, so reply texts are not sent to a cloud speech service.
+
+**Run**
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\demo_phone.ps1                  # Cloudflare quick tunnel
+powershell -ExecutionPolicy Bypass -File .\scripts\demo_phone.ps1 -NgrokDomain <name>.ngrok-free.app
+```
+The script prints the check-in, guest and kiosk URLs. Stop it with Ctrl+C (this also stops the tunnel).
+The quick-tunnel URL changes on every run, and passkeys are bound to the domain: the script then resets the demo data so
+`DEMO-1001` can be enrolled again (`-KeepData` keeps it). With a fixed ngrok domain, passkeys survive restarts.
+
+**Demo flows**
+- **Phone only:** open `<url>/checkin` on the phone, enroll with `DEMO-1001` (Face ID / fingerprint saves the passkey),
+  then open `<url>/` on the phone and say *"my key card stopped working"*: Apertus offers the passkey, Face ID confirms.
+- **Lobby kiosk + phone (cross-device):** open `<url>/?kiosk=1` on the laptop and talk to Apertus there. When it asks
+  for the passkey, the browser shows its own QR code ("use a phone or tablet"); scan it with the phone camera and confirm.
+  Bluetooth must be on for laptop and phone (proves the phone is nearby). Enrollment works the same way from `/checkin`.
+- To get a URL onto the phone: Chrome address bar → Share → Create QR code.
+
+**Troubleshooting**
+- `Passkey prompt cancelled (SecurityError)`: the page is not opened on the tunnel URL (e.g. `localhost`). Use the printed URL.
+- `cloudflared not found`: install it (above) and open a new terminal.
+- `No tunnel URL after 30 s`: see `data/tunnel.log`; a `~/.cloudflared/config.yml` from an earlier named tunnel can
+  interfere with quick tunnels (rename it temporarily).
+- Code changes need a restart of the script (no auto-reload). Changes to `frontend/` only need a page reload.
+
 ## Configuration
 See `.env.example`.
 
@@ -248,12 +296,13 @@ See `.env.example`.
 | `LLM_TIMEOUT` | 20 s | Per Apertus call; on timeout the turn falls back to rules |
 | `RP_ID` / `ORIGIN` | `localhost` / `http://localhost:8000` | WebAuthn relying party; must match the browser URL |
 | `STAFF_TOKEN` | empty | If set, front-desk endpoints require header `X-Staff-Token` |
-| `SESSION_TTL`, `CHALLENGE_TTL`, `TOKEN_TTL` | 300 / 120 / 60 s | Lifetimes |
+| `SESSION_TTL`, `CHALLENGE_TTL`, `TOKEN_TTL` | 300 / 120 / 60 s | Lifetimes (session: idle timeout, renewed on every guest action) |
+| `SESSION_MAX` | 1800 s | Absolute session lifetime |
 | `MAX_FAILED_ATTEMPTS`, `RATE_LIMIT`, `RATE_WINDOW` | 3 / 10 / 600 s | Abuse limits (1 attempt for suspicious sessions) |
 | `AUTH_SECRET` | generated once in `data/auth_secret` | Server-side pepper for recovery-code and PIN hashes; set it in production |
 | `RECOVERY_MAX_FAILED`, `RECOVERY_LOCKOUT`, `RECOVERY_LOCKOUT_MAX` | 3 / 900 / 86400 s | Card lockout: wrong PINs, first lockout, cap (doubles each time) |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | empty | Only for `scripts/generate_audio.py` |
-| `WHISPER_MODEL` | `base` | Optional speech input |
+| `WHISPER_MODEL` | `base` | Optional speech input; `small` recommended for non-English |
 | `FRONTEND_DIR` | `frontend` | UI folder to serve; `frontend_yitian` is an alternative UI on the same API |
 
 ## Testing and evaluation
