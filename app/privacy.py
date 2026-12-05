@@ -65,6 +65,7 @@ def build_receipt(events: list[dict], deleted: list[str]) -> dict:
             [{"to": e["to"], "data": e["data"], "chars": e["chars"]} for e in external]
             or "nothing"
         ),
+        "ai_on_this_machine": sorted({e["by"] for e in events if e["kind"] == "processed_locally"}) or ["none"],
         "retained": retained or ["nothing"],
         "deleted": deleted,
         "note": "Pseudonymous identifiers (reservation and credential IDs) are still personal data "

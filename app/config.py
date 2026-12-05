@@ -15,6 +15,13 @@ load_dotenv(ROOT / ".env")
 ROUTING_MODE = os.getenv("ROUTING_MODE", "apertus")
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "20"))
 
+# Where Apertus runs. local (default): the fine-tuned adapter in weights/ on this machine's GPU
+# (app/local_model.py). api: an OpenAI-compatible endpoint (Keera gateway, vLLM, HF endpoint).
+APERTUS_BACKEND = os.getenv("APERTUS_BACKEND", "local")
+LOCAL_ADAPTER = Path(os.getenv("LOCAL_ADAPTER", str(ROOT / "weights" / "apertus-concierge-lora")))
+LOCAL_BASE_MODEL = os.getenv("LOCAL_BASE_MODEL", "")   # default: base model named in the adapter config
+LOCAL_QUANT = os.getenv("LOCAL_QUANT", "auto")          # auto | 4bit | bf16
+
 # WebAuthn relying party. ORIGIN must match the URL in the browser exactly.
 RP_ID = os.getenv("RP_ID", "localhost")
 RP_NAME = os.getenv("RP_NAME", "Demo Hotel Concierge")
@@ -58,4 +65,4 @@ AUTH_SECRET = _auth_secret()
 STAFF_TOKEN = os.getenv("STAFF_TOKEN", "")
 
 AUDIO_DIR = ROOT / "assets" / "audio"
-FRONTEND_DIR = ROOT / "frontend"
+FRONTEND_DIR = ROOT / os.getenv("FRONTEND_DIR", "frontend")  # e.g. frontend_yitian (alternative UI, same API)

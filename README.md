@@ -142,7 +142,7 @@ earlier hand-over to staff, never access.
 - [x] Regex privacy filter + allowlisted, length-capped external payload; privacy receipt from logged session events
 - [x] Fixed texts in en/de/fr/it as fallback; other languages translated once by Apertus from the static template (cached)
 - [x] Tests (108, offline with a scripted Apertus) and an evaluation script with live measurements, incl. base vs fine-tuned comparison
-- [x] Fine-tuning ready to run: ~290 synthetic conversations (435 training rows), checked dataset build, LoRA/PEFT
+- [x] Fine-tuning ready to run: ~290 synthetic conversations (409 training rows), checked dataset build, LoRA/PEFT
   training script verified end to end on a small Apertus model (2-step CPU run); the 8B run itself is not done yet
 
 **Implemented but optional / not yet verified in a real browser or device**
@@ -215,9 +215,14 @@ assets/audio/      <lang>/<RESPONSE_ID>.mp3 (generated, git-ignored)
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env                # add APERTUS_API_KEY (or put the key in token.txt)
+pip install -r requirements-local.txt # fine-tuned Apertus from weights/ (needs a CUDA build of torch)
+copy .env.example .env
 uvicorn app.main:app --port 8000
 ```
+By default the app runs the **fine-tuned adapter in `weights/apertus-concierge-lora`** on this machine's GPU
+(`APERTUS_BACKEND=local`). The first start downloads the 8B base model (~16 GB, once); loading takes about a minute
+(`/api/status` shows `local_model: loading → ready`). GPUs under 20 GB load it in 4-bit. Nothing is sent to an
+external AI service. To use the Keera gateway instead, set `APERTUS_BACKEND=api` and `APERTUS_API_KEY`.
 1. Open http://localhost:8000/checkin and enroll a passkey with code `DEMO-1001` (simulates check-in).
 2. Open http://localhost:8000 and type e.g. *"My key card stopped working"*. Apertus answers and offers the passkey.
 3. Recovery card: on the check-in page issue a card for `RES-1001` with a PIN such as `4827` (`1234` is refused) and print it.
@@ -226,7 +231,7 @@ uvicorn app.main:app --port 8000
 4. To reset the demo data, delete `data/hotel.db` (it is re-seeded on start).
 
 Use `localhost`, not `127.0.0.1`: WebAuthn requires the origin to match `ORIGIN`/`RP_ID`.
-Without an API key (or with `ROUTING_MODE=rules_only`) the app still works with rules and fixed texts.
+Without a usable model (no GPU, no API key) or with `ROUTING_MODE=rules_only` the app still works with rules and fixed texts.
 Test the Apertus connection with `python -m app.apertus "Hello"`.
 
 ## Configuration
@@ -234,7 +239,9 @@ See `.env.example`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APERTUS_API_KEY` | from `token.txt` | Inference key; none → rules fallback only |
+| `APERTUS_BACKEND` | `local` | `local`: fine-tuned adapter from `weights/` on this GPU; `api`: the endpoint below |
+| `LOCAL_ADAPTER`, `LOCAL_QUANT` | `weights/apertus-concierge-lora`, `auto` | Local adapter folder; `auto` = 4-bit below 20 GB GPU memory, else bf16 |
+| `APERTUS_API_KEY` | from `token.txt` | Inference key (api backend); none → rules fallback only |
 | `APERTUS_BASE_URL` | `https://gateway.keera.ch/api/v1` | Any OpenAI-compatible endpoint (self-hosted, HF, fine-tuned) |
 | `APERTUS_MODEL` | `8b` | `8b`, `70b`, … or any served model name (e.g. a fine-tuned one) |
 | `ROUTING_MODE` | `apertus` | `apertus` (orchestrates every turn) or `rules_only` (offline) |
@@ -247,6 +254,7 @@ See `.env.example`.
 | `RECOVERY_MAX_FAILED`, `RECOVERY_LOCKOUT`, `RECOVERY_LOCKOUT_MAX` | 3 / 900 / 86400 s | Card lockout: wrong PINs, first lockout, cap (doubles each time) |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | empty | Only for `scripts/generate_audio.py` |
 | `WHISPER_MODEL` | `base` | Optional speech input |
+| `FRONTEND_DIR` | `frontend` | UI folder to serve; `frontend_yitian` is an alternative UI on the same API |
 
 ## Testing and evaluation
 ```powershell

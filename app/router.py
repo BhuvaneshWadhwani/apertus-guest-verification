@@ -9,7 +9,7 @@ import json
 import re
 import threading
 import time
-from app import config, messages, policy, privacy
+from app import config, local_model, messages, policy, privacy
 from app.apertus import Apertus, api_key, parse_json_loose
 
 # ---------------------------------------------------------------- rules (local, no AI)
@@ -104,7 +104,11 @@ _translations: dict[tuple[str, str], str] = {}
 
 
 def llm_available() -> bool:
-    return config.ROUTING_MODE != "rules_only" and api_key() is not None
+    if config.ROUTING_MODE == "rules_only":
+        return False
+    if config.APERTUS_BACKEND == "local":
+        return local_model.available() and not local_model.state().startswith("error")
+    return api_key() is not None
 
 
 def count(**kw) -> None:
@@ -123,6 +127,8 @@ def call_llm(messages_: list[dict], max_tokens: int = 300) -> tuple[str, int, in
     """One Apertus call (JSON mode, temperature 0). Returns (raw, prompt tokens, completion tokens, latency).
     Patched in tests."""
     global _llm
+    if config.APERTUS_BACKEND == "local":
+        return local_model.generate(messages_, max_tokens)
     if _llm is None:
         _llm = Apertus(timeout=config.LLM_TIMEOUT, max_retries=1)
     raw = _llm.chat(messages_, json_mode=True, temperature=0.0, max_tokens=max_tokens)

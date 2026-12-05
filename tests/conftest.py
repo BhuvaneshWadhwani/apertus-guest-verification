@@ -7,6 +7,12 @@ from app import auth, config, main, router, sessions
 from tests.softkey import SoftKey
 
 
+@pytest.fixture(autouse=True)
+def no_local_model(monkeypatch):
+    """Tests never load the real fine-tuned model; tests that need Apertus patch router.call_llm."""
+    monkeypatch.setattr(config, "APERTUS_BACKEND", "api")
+
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "test.db"))

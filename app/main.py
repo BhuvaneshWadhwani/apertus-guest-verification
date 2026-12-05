@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app import auth, config, database, messages, orchestrator, policy, privacy, router, sessions, speech, tools
+from app import auth, config, database, local_model, messages, orchestrator, policy, privacy, router, sessions, speech, tools
 from app.apertus import DEFAULT_BASE_URL
 from app.sessions import log_event
 
@@ -29,6 +29,8 @@ from app.sessions import log_event
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     database.init()
+    if router.llm_available() and config.APERTUS_BACKEND == "local":
+        local_model.preload()  # fine-tuned Apertus from weights/, loaded in the background
     yield
 
 
@@ -91,6 +93,10 @@ def _llm_used(session: dict, usage: dict | None, data: str) -> None:
     if usage is None:
         return
     session["llm_calls"] = session.get("llm_calls", 0) + 1
+    if config.APERTUS_BACKEND == "local":
+        log_event(session, "processed_locally", by="Apertus (fine-tuned, this machine's GPU; nothing sent out)",
+                  data=data, chars=usage.get("chars_sent", 0))
+        return
     host = urlparse(os.getenv("APERTUS_BASE_URL") or DEFAULT_BASE_URL).hostname
     log_event(session, "external", to=f"Apertus inference ({host})", data=data, chars=usage.get("chars_sent", 0))
 
@@ -360,7 +366,12 @@ def list_handoffs():
 
 @app.get("/api/status")
 def status():
+    local = config.APERTUS_BACKEND == "local"
     return {"routing_mode": config.ROUTING_MODE, "llm_available": router.llm_available(),
+            "backend": config.APERTUS_BACKEND,
+            "model": (f"{local_model.base_model()} + {config.LOCAL_ADAPTER.name}" if local and local_model.available()
+                      else os.getenv("APERTUS_MODEL") or "8b"),
+            "local_model": local_model.state() if local else None,
             "orchestrator": "apertus" if router.llm_available() else "rules fallback",
             "languages": messages.LANGUAGES, "speech_available": speech.available(),
             "active_sessions": len(sessions.sessions), "metrics": router.metrics}
