@@ -43,6 +43,6 @@ async function getPasskey(options) {
 async function api(path, body, headers = {}) {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || r.statusText);
+  if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}${r.status >= 500 ? " (server error or tunnel down; see the server terminal)" : ""}`);
   return data;
 }

@@ -1,36 +1,59 @@
-# secrets
-token.txt
+# Secrets and local config
 .env
+.env.*
+!.env.example
+token.txt
 
-# environments / caches
-.venv/
+# Model weights and checkpoints: do not commit these
+# (the LoRA adapter in src/weights/ is tracked via Git LFS and stays)
+*.bin
+*.safetensors
+!src/weights/apertus-concierge-lora/adapter_model.safetensors
+*.gguf
+*.ckpt
+*.pt
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
 .pytest_cache/
 
-# runtime data (synthetic, regenerated on start)
-data/*.db
+# Node
+node_modules/
+dist/
+build/
 
-# generated audio (regenerate with scripts/generate_audio.py)
-assets/audio/**/*.mp3
+# OS and editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json
 
-# fine-tuning outputs
-finetuning/outputs/
+# Runtime data (synthetic, regenerated on start)
+src/data/*.db
+# server-side pepper for recovery codes / PINs (generated if AUTH_SECRET is unset)
+src/data/auth_secret
 
-# server-side pepper for recovery codes / PINs (generated locally if AUTH_SECRET is unset)
-data/auth_secret
-finetuning/train.jsonl
-finetuning/hf_guide.ipynb
+# Phone demo (src/scripts/demo_phone.ps1)
+src/data/tunnel*.log
+src/data/tunnel.pid
+src/data/last_rp_id.txt
 
-# phone demo (scripts/demo_phone.ps1)
-data/tunnel*.log
-data/tunnel.pid
-data/last_rp_id.txt
+# Generated audio (regenerate with src/scripts/generate_audio.py)
+src/assets/audio/**/*.mp3
 
-# LaTeX build files
-report/*.aux
-report/*.log
-report/*.out
-report/*.synctex.gz
-report/*.fdb_latexmk
-report/*.fls
+# Fine-tuning outputs
+src/finetuning/outputs/
+src/finetuning/train.jsonl
+src/finetuning/hf_guide.ipynb
+
+# LaTeX build files (CatLovers_Report.tex)
+*.aux
+*.log
+!docs/training_logs/*.log
+*.out
+*.synctex.gz
+*.fdb_latexmk
+*.fls

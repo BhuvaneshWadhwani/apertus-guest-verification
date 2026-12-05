@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151b2f">
+<title>Front desk</title>
+<style>
+  @property --glow   { syntax: "<color>"; inherits: true; initial-value: #f0b25c; }
+  @property --glow-2 { syntax: "<color>"; inherits: true; initial-value: #c9773f; }
+  :root {
+    --ink: #151b2f; --ink-2: #1c2440; --ink-3: #26305a; --paper: #ece5d8; --muted: #8d94a9; --line: rgba(236, 229, 216, .16);
+    --lamp: #f0b25c; --moon: #86b8d8; --leaf: #93d4a4; --rose: #e2808e;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    color-scheme: dark;
+  }
+  body[data-mood="calm"]  { --glow: var(--lamp); --glow-2: #c9773f; }
+  body[data-mood="done"]  { --glow: var(--leaf); --glow-2: #4f9a72; }
+  body[data-mood="alert"] { --glow: var(--rose); --glow-2: #7a3d58; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; min-height: 100dvh; background: var(--ink); color: var(--paper); font: 15px/1.5 var(--sans);
+         transition: --glow 1.2s ease, --glow-2 1.2s ease; -webkit-font-smoothing: antialiased; }
+  .ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .ambient::before, .ambient::after { content: ""; position: absolute; border-radius: 50%; filter: blur(60px); }
+  .ambient::before { width: 70vmax; height: 70vmax; right: -30vmax; top: -36vmax; opacity: .32;
+                     background: radial-gradient(closest-side, var(--glow), transparent 72%); animation: breathe 12s ease-in-out infinite alternate; }
+  .ambient::after  { width: 120vw; height: 34vh; left: -10vw; bottom: -22vh; opacity: .26;
+                     background: radial-gradient(closest-side, var(--glow-2), transparent 75%); animation: breathe 15s ease-in-out -6s infinite alternate; }
+  @keyframes breathe { from { transform: scale(1); opacity: .3; } to { transform: scale(1.07); opacity: .48; } }
+
+  .wrap { position: relative; z-index: 1; width: min(1040px, 100% - 2.5rem); margin: 0 auto; padding: 1.6rem 0 4rem; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  h1 { margin: 0; font: 400 1.9rem/1.2 var(--serif); }
+  .lede { color: var(--muted); max-width: 62ch; margin: .4rem 0 0; }
+  .token { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .85rem; }
+  input, select { font: inherit; color: var(--paper); background: rgba(28, 36, 64, .85); border: 1px solid var(--line);
+                  border-radius: .6rem; padding: .5rem .7rem; }
+  button { font: inherit; cursor: pointer; border-radius: .7rem; padding: .6rem 1rem; border: 1px solid var(--line);
+           background: transparent; color: var(--paper); }
+  button.primary { background: var(--paper); color: var(--ink); border-color: var(--paper); font-weight: 600; }
+  button.danger { border-color: rgba(226, 128, 142, .55); color: var(--rose); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--glow); outline-offset: 3px; }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 2rem; margin-top: 2rem; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+  /* building elevation: top floor first, like looking at the façade */
+  .building { display: grid; gap: .55rem; overflow-x: auto; padding: .3rem .3rem .6rem; }
+  .floor { display: grid; grid-template-columns: 2.2rem repeat(10, minmax(2.9rem, 1fr)); gap: .45rem; align-items: center; min-width: 36rem; }
+  .floor > b { font: 400 1.5rem/1 var(--serif); color: var(--muted); text-align: center; position: sticky; left: 0; z-index: 1;
+               background: var(--ink); align-self: stretch; display: grid; place-items: center; border-radius: .4rem; }
+  .room { position: relative; aspect-ratio: 1 / 1.15; padding: .35rem; border-radius: .55rem; text-align: left;
+          font: 600 .86rem/1 var(--sans); display: flex; flex-direction: column; justify-content: space-between;
+          border: 1px solid var(--line); background: rgba(21, 27, 47, .4); color: var(--muted);
+          transition: background .2s, border-color .2s, box-shadow .3s; }
+  .room:hover { border-color: rgba(236, 229, 216, .45); }
+  .room.occupied { background: var(--ink-3); color: var(--paper); border-color: rgba(236, 229, 216, .28); }
+  .room[aria-pressed="true"] { border-color: var(--glow); box-shadow: 0 0 0 1px var(--glow), 0 0 22px -4px var(--glow); }
+  .dots { display: flex; gap: .25rem; min-height: .5rem; }
+  .dot { width: .5rem; height: .5rem; border-radius: 50%; }
+  .dot.passkey { background: var(--lamp); } .dot.card { background: var(--moon); } .dot.locked { background: var(--rose); }
+  .legend { display: flex; flex-wrap: wrap; gap: .4rem 1.3rem; color: var(--muted); font-size: .82rem; margin-top: .4rem; padding-left: 2.6rem; }
+  .legend span { display: inline-flex; align-items: center; gap: .4rem; }
+  .swatch { width: .9rem; height: .9rem; border-radius: .25rem; border: 1px solid var(--line); }
+  .swatch.occ { background: var(--ink-3); }
+
+  aside { border: 1px solid var(--line); border-radius: 1rem; padding: 1.3rem; background: rgba(28, 36, 64, .55);
+          backdrop-filter: blur(6px); position: sticky; top: 1rem; }
+  aside h2 { margin: 0 0 .2rem; font: 400 2.2rem/1.1 var(--serif); }
+  aside .state { color: var(--muted); margin: 0 0 1rem; }
+  aside .empty { color: var(--muted); margin: 0; }
+  .actions { display: grid; gap: .9rem; }
+  .action { display: grid; gap: .45rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+  .action p { margin: 0; color: var(--muted); font-size: .85rem; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+  .pin { width: 8.5ch; font-family: var(--mono); letter-spacing: .35em; }
+  .out { font-size: .86rem; min-height: 1.2em; }
+  .out.ok { color: var(--leaf); } .out.err { color: var(--rose); }
+
+  #printCard { display: none; margin-top: .6rem; border: 1px dashed rgba(236, 229, 216, .5); border-radius: .8rem; padding: 1rem; }
+  #printCard .code { font: 700 1.5rem/1.2 var(--mono); letter-spacing: .12em; margin: .4rem 0; }
+  #printCard p { margin: .25rem 0; font-size: .9rem; }
+
+  details.more { margin-top: 2.5rem; border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); }
+  details.more summary { cursor: pointer; color: var(--paper); }
+  details.more section { margin-top: 1rem; display: grid; gap: .5rem; max-width: 40rem; }
+  .handoffs { list-style: none; padding: 0; margin: .4rem 0 0; display: grid; gap: .3rem; }
+  footer { margin-top: 2rem; font-size: .8rem; } footer a { color: var(--muted); }
+
+  @media print {
+    body { background: #fff; color: #000; }
+    body * { visibility: hidden; }
+    #printCard, #printCard * { visibility: visible; color: #000; }
+    #printCard { display: block !important; position: absolute; left: 0; top: 0; width: 12cm; border: 2px solid #000; }
+    .ambient { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .ambient::before, .ambient::after { animation: none; } body { transition: none; } }
+</style>
+</head>
+<body data-mood="calm">
+<div class="ambient" aria-hidden="true"></div>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Front desk</h1>
+      <p class="lede">The guest's identity is checked in person here. Pick a room, check the guest in, then bind a passkey
+        or a recovery card to the stay. No names or documents are stored.</p>
+    </div>
+    <label class="token">Staff token <input id="staff" type="password" size="10" autocomplete="off"></label>
+  </header>
+
+  <div class="layout">
+    <section aria-label="Rooms">
+      <div class="building" id="building"></div>
+      <div class="legend">
+        <span><i class="swatch"></i>Free</span>
+        <span><i class="swatch occ"></i>Occupied</span>
+        <span><i class="dot passkey"></i>Passkey</span>
+        <span><i class="dot card"></i>Recovery card</span>
+        <span><i class="dot locked"></i>Card locked</span>
+      </div>
+      <p class="out" id="gridOut" aria-live="polite"></p>
+    </section>
+
+    <aside id="panel" aria-live="polite">
+      <p class="empty">Select a room to check a guest in or manage the stay.</p>
+    </aside>
+  </div>
+
+  <details class="more">
+    <summary>Staff handoffs and enrollment codes</summary>
+    <section>
+      <div class="row"><button type="button" id="handoffs">Show handoffs</button></div>
+      <ul class="handoffs" id="handoffList"></ul>
+    </section>
+    <section>
+      <p>Seeded demo reservations use one-time codes (DEMO-1001, DEMO-1002, DEMO-1003).</p>
+      <div class="row"><input id="code" value="DEMO-1001" aria-label="Enrollment code"><button type="button" id="enrollCode">Create passkey with code</button></div>
+      <p class="out" id="codeOut"></p>
+    </section>
+  </details>
+  <footer><a href="/">Guest concierge</a></footer>
+</div>
+
+<script src="/static/webauthn.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const staffInput = $("staff");
+try { staffInput.value = sessionStorage.getItem("staffToken") || ""; } catch {}
+staffInput.oninput = () => { try { sessionStorage.setItem("staffToken", staffInput.value); } catch {} };
+const staff = () => ({ "X-Staff-Token": staffInput.value });
+const mood = m => document.body.dataset.mood = m;
+const day = iso => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function out(el, text, ok) { el.textContent = text; el.className = "out " + (ok ? "ok" : "err"); mood(ok ? "done" : "alert"); setTimeout(() => mood("calm"), 2500); }
+
+let rooms = {}, selected = null;
+
+async function get(path) {
+  const r = await fetch(path, { headers: staff() });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+  return d;
+}
+
+async function loadRooms() {
+  try {
+    const d = await get("/api/checkin/rooms");
+    rooms = Object.fromEntries(d.rooms.map(x => [x.room, x]));
+    drawGrid(d.floors);
+    $("gridOut").textContent = "";
+    if (selected) drawPanel(selected);
+  } catch (e) {
+    $("gridOut").textContent = e.message === "staff_only" ? "Enter the staff token above (printed in the server terminal or set in .env)." : `Error: ${e.message}`;
+    $("gridOut").className = "out err";
+  }
+}
+
+function drawGrid(floors) {
+  const b = $("building"); b.replaceChildren();
+  for (let f = floors; f >= 1; f--) {
+    const row = document.createElement("div"); row.className = "floor";
+    const label = document.createElement("b"); label.textContent = f; label.title = `Floor ${f}`; row.appendChild(label);
+    for (const r of Object.values(rooms).filter(x => x.floor === f)) {
+      const t = document.createElement("button"); t.type = "button"; t.className = "room" + (r.occupied ? " occupied" : "");
+      t.setAttribute("aria-pressed", String(r.room === selected));
+      const parts = [r.occupied ? "occupied" : "free", r.passkeys ? `${r.passkeys} passkey` : "", r.recovery_card ? "recovery card" : "", r.card_locked ? "card locked" : ""];
+      t.setAttribute("aria-label", `Room ${r.room}, ${parts.filter(Boolean).join(", ")}`);
+      const n = document.createElement("span"); n.textContent = r.room;
+      const dots = document.createElement("span"); dots.className = "dots";
+      if (r.passkeys) dots.innerHTML += '<i class="dot passkey"></i>';
+      if (r.recovery_card) dots.innerHTML += '<i class="dot card"></i>';
+      if (r.card_locked) dots.innerHTML += '<i class="dot locked"></i>';
+      t.append(n, dots);
+      t.onclick = () => { selected = r.room; drawGrid(floors); drawPanel(r.room); };
+      row.appendChild(t);
+    }
+    b.appendChild(row);
+  }
+}
+
+function el(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; }
+
+function drawPanel(room) {
+  const r = rooms[room], p = $("panel"); p.replaceChildren();
+  p.appendChild(el(`<h2>Room ${room}</h2>`));
+  if (!r.occupied) {
+    p.appendChild(el(`<p class="state">Free</p>`));
+    const a = el(`<div class="action"><p>Check the guest's identity in person, then check them in.</p>
+      <div class="row"><label>Nights <select id="nights">${[1,2,3,4,5,6,7,10,14].map(n => `<option${n === 2 ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <button class="primary" id="checkin">Check in guest</button></div><p class="out" id="checkinOut"></p></div>`);
+    p.appendChild(a);
+    $("checkin").onclick = async () => {
+      try {
+        await api("/api/checkin/room", { room, nights: Number($("nights").value) }, staff());
+        await loadRooms(); out($("panelOut") || $("gridOut"), `Room ${room} checked in. Now add a passkey or a recovery card.`, true);
+      } catch (e) { out($("checkinOut"), `Error: ${e.message}`, false); }
+    };
+    return;
+  }
+  const creds = [r.passkeys ? `${r.passkeys} passkey${r.passkeys > 1 ? "s" : ""}` : "no passkey", r.recovery_card ? "recovery card issued" : "no recovery card"];
+  p.appendChild(el(`<p class="state">Occupied until ${day(r.check_out)}<br>${creds.join(", ")}${r.card_locked ? ", card locked after wrong PINs" : ""}</p>`));
+  p.appendChild(el(`<p class="out" id="panelOut"></p>`));
+  const acts = el(`<div class="actions"></div>`); p.appendChild(acts);
+
+  acts.appendChild(el(`<div class="action"><p>Saves a passkey on the guest's phone. On a laptop, choose "use a phone" and let the guest scan the code.</p>
+    <div class="row"><button class="primary" id="enroll">Create passkey</button></div></div>`));
+  $("enroll").onclick = async () => {
+    try {
+      const { enrollment_id, options } = await api("/api/checkin/options", { reservation_id: r.reservation_id }, staff());
+      const credential = await createPasskey(options);
+      await api("/api/checkin/verify", { enrollment_id, credential }, staff());
+      await loadRooms(); out($("panelOut"), "Passkey saved. The guest can now confirm with their phone at night.", true);
+    } catch (e) { out($("panelOut"), e.name === "NotAllowedError" ? "The passkey prompt was closed. Try again." : `Error: ${e.message}`, false); }
+  };
+
+  acts.appendChild(el(`<div class="action"><p>For guests without a smartphone. Let the guest type a 4-digit PIN; simple PINs are refused.
+    Issuing again replaces the old card.</p>
+    <div class="row"><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Guest PIN" placeholder="PIN">
+    <button id="issue">${r.recovery_card ? "Re-issue" : "Issue"} recovery card</button></div>
+    <div id="printCard"><p><strong>Room key recovery card</strong></p>
+      <p>If you can't open your room and don't have your phone, ask the night concierge and enter</p>
+      <div class="code" id="cardCode"></div>
+      <p>with the 4-digit PIN you chose. Works once, until check-out. Never write the PIN on this card.</p>
+      <div class="row"><button type="button" id="print">Print card</button></div></div></div>`));
+  const pin = $("pin"); pin.oninput = () => { pin.value = pin.value.replace(/\D/g, "").slice(0, 4); };
+  $("issue").onclick = async () => {
+    try {
+      const c = await api("/api/checkin/recovery", { reservation_id: r.reservation_id, pin: pin.value }, staff());
+      pin.value = "";
+      await loadRooms();   // redraws the panel; then show the code once in the fresh card
+      $("cardCode").textContent = c.recovery_code; $("printCard").style.display = "block";
+      out($("panelOut"), "Recovery card issued. Print it now: the code is shown only once.", true);
+    } catch (e) { pin.value = ""; out($("panelOut"), /^PIN/.test(e.message) ? `${e.message}. Ask the guest for another PIN.` : `Error: ${e.message}`, false); }
+  };
+
+  acts.appendChild(el(`<div class="action"><p>Ends the stay and revokes every passkey and the recovery card.</p>
+    <div class="row"><button class="danger" id="checkout">Check out</button></div></div>`));
+  $("checkout").onclick = async ev => {
+    const b = ev.currentTarget;
+    if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Confirm check-out"; return; }
+    try {
+      const d = await api("/api/checkout", { reservation_id: r.reservation_id }, staff());
+      await loadRooms(); out($("gridOut"), `Room ${room} checked out, ${d.credentials_revoked} passkey(s) revoked.`, true);
+    } catch (e) { out($("panelOut"), `Error: ${e.message}`, false); }
+  };
+}
+
+$("handoffs").onclick = async () => {
+  const list = $("handoffList"); list.replaceChildren();
+  try {
+    const h = await get("/api/handoffs");
+    if (!h.length) list.appendChild(el("<li>No handoffs yet.</li>"));
+    for (const x of h.slice().reverse()) {
+      const li = document.createElement("li");
+      li.textContent = `${x.time}, ticket ${x.ticket}: ${x.reason}, ${x.intent || "unknown"} (${x.language || "?"})${x.suspicious ? ", flagged suspicious" : ""}`;
+      list.appendChild(li);
+    }
+  } catch (e) { list.appendChild(el(`<li>Error: ${e.message}</li>`)); }
+};
+
+$("enrollCode").onclick = async () => {
+  try {
+    const { enrollment_id, options } = await api("/api/checkin/options", { enrollment_code: $("code").value }, staff());
+    const credential = await createPasskey(options);
+    const v = await api("/api/checkin/verify", { enrollment_id, credential }, staff());
+    out($("codeOut"), `Passkey saved for room ${v.room}.`, true); loadRooms();
+  } catch (e) { out($("codeOut"), `Error: ${e.message}`, false); }
+};
+
+document.addEventListener("click", e => { if (e.target.id === "print") window.print(); });
+staffInput.addEventListener("change", loadRooms);
+loadRooms();
+</script>
+</body>
+</html>

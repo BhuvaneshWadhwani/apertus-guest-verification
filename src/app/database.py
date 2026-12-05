@@ -193,6 +193,31 @@ def consume_recovery(reservation_id: str, code_hash: str) -> bool:
                    (reservation_id, code_hash)) == 1
 
 
+# ---------------------------------------------------------------- front-desk room picker
+
+def active_reservation_for_room(room: str):
+    """The reservation currently occupying `room`, or None (latest check-in first)."""
+    for res in q("SELECT * FROM reservations WHERE room = ? AND status = 'active' ORDER BY check_in DESC", (room,)):
+        if reservation_is_active(res):
+            return res
+    return None
+
+
+def room_overview(rooms: list[str]) -> list[dict]:
+    """Front-desk view per room: free/occupied and which credentials exist. No guest data (there is none)."""
+    out = []
+    for room in rooms:
+        res = active_reservation_for_room(room)
+        item = {"room": room, "floor": int(room[0]), "occupied": res is not None}
+        if res is not None:
+            passkeys = q("SELECT COUNT(*) AS n FROM credentials WHERE reservation_id = ? AND revoked = 0",
+                         (res["id"],))[0]["n"]
+            item.update(reservation_id=res["id"], check_out=res["check_out"], passkeys=passkeys,
+                        recovery_card=bool(res["recovery_code_hash"]), card_locked=recovery_locked(res))
+        out.append(item)
+    return out
+
+
 # ---------------------------------------------------------------- checkout and audit
 
 def checkout(reservation_id: str) -> int:

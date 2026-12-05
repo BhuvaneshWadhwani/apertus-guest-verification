@@ -11,6 +11,7 @@ from tests.softkey import SoftKey
 def no_local_model(monkeypatch):
     """Tests never load the real fine-tuned model; tests that need Apertus patch router.call_llm."""
     monkeypatch.setattr(config, "APERTUS_BACKEND", "api")
+    monkeypatch.setattr(config, "STAFF_TOKEN", "")  # a STAFF_TOKEN in the local .env must not lock the tests out
 
 
 @pytest.fixture

@@ -11,9 +11,10 @@ CLI:
     python -m app.apertus "question"
     python -m app.apertus -m 70b "question"
 
-API key: APERTUS_API_KEY (env or .env), else the first non-empty line of token.txt in the repo root.
-Switching backends (e.g. a self-hosted or fine-tuned model behind vLLM/TGI/HF Inference Endpoints):
-set APERTUS_BASE_URL and APERTUS_MODEL; nothing else changes.
+Endpoint (hackathon template names; the older APERTUS_* names still work, LLM_* win):
+    LLM_API_KEY   (APERTUS_API_KEY)  key, else the first non-empty line of token.txt in the repo root
+    LLM_BASE_URL  (APERTUS_BASE_URL) any OpenAI-compatible endpoint (Keera gateway, vLLM, HF Jobs, ...)
+    LLM_NAME      (APERTUS_MODEL)    model name, e.g. 8b, 70b or "concierge" for the fine-tuned adapter
 """
 
 from __future__ import annotations
@@ -35,7 +36,15 @@ MODELS = {
     "8b-thinking": "apertus-v1-5-8b-thinking",    # reasoning, NO tool calls
     "70b-thinking": "apertus-v1-5-70b-thinking",  # reasoning, NO tool calls
 }
-TOKEN_FILE = Path(__file__).resolve().parent.parent / "token.txt"
+TOKEN_FILE = Path(__file__).resolve().parents[2] / "token.txt"   # repo root (src/app/apertus.py)
+ENV_ALIASES = {"LLM_API_KEY": "APERTUS_API_KEY", "LLM_BASE_URL": "APERTUS_BASE_URL", "LLM_NAME": "APERTUS_MODEL"}
+
+
+def use_llm_env() -> None:
+    """Map the template's LLM_* variables onto the names the code reads; LLM_* take precedence."""
+    for new, old in ENV_ALIASES.items():
+        if os.getenv(new):
+            os.environ[old] = os.environ[new]
 
 
 def api_key() -> str | None:
@@ -50,7 +59,7 @@ class Apertus:
                  timeout: float = 120, max_retries: int = 3):
         key = api_key()
         if not key:
-            raise RuntimeError(f"Set APERTUS_API_KEY or paste the key into {TOKEN_FILE}")
+            raise RuntimeError(f"Set LLM_API_KEY or paste the key into {TOKEN_FILE}")
         model = model or os.getenv("APERTUS_MODEL") or "8b"
         self.model = MODELS.get(model, model)
         self.temperature = temperature
@@ -116,7 +125,8 @@ def parse_json_loose(raw: str) -> dict:
 if __name__ == "__main__":
     from dotenv import load_dotenv
 
-    load_dotenv()
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+    use_llm_env()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:]

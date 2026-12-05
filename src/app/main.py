@@ -13,6 +13,7 @@ import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -63,7 +64,13 @@ class ExecuteIn(SessionIn):
 
 
 class EnrollStartIn(BaseModel):
-    enrollment_code: str
+    enrollment_code: str | None = None   # code handed out at the desk ...
+    reservation_id: str | None = None    # ... or the reservation picked in the room grid (staff page)
+
+
+class RoomCheckinIn(BaseModel):
+    room: str = Field(pattern=r"^\d{3}$")
+    nights: int = Field(default=2, ge=1, le=30)
 
 
 class EnrollFinishIn(BaseModel):
@@ -177,6 +184,7 @@ def message(body: MessageIn):
     for usage in r["usages"]:
         _llm_used(session, usage, APERTUS_DATA)
     _flag_suspicious(session)
+    calls_seen = session.get("llm_calls", 0)   # read now: finishing the session below clears it
 
     out = {"session_id": sid, "intent": session["intent"], "language": session["language"], "route": r["route"],
            "required_auth": req.auth, "injection_suspected": r["injection_suspected"],
@@ -191,7 +199,9 @@ def message(body: MessageIn):
         out.update(_say(session, req.response_id, reply))
         if req.auth == "credential":
             out.update(_credential_offer(session, req))
-    out["llm_calls"] = session.get("llm_calls", 0) - calls_before
+    calls_total = session.get("llm_calls", calls_seen) if session else calls_seen
+    out["llm_calls"] = calls_total - calls_before   # this message (incl. template translation)
+    out["llm_calls_total"] = calls_total            # this session
     return out
 
 
@@ -328,7 +338,10 @@ def escalate(body: SessionIn):
 @app.post("/api/checkin/options", dependencies=[Depends(require_staff)])
 def checkin_options(body: EnrollStartIn):
     """Called after the front desk has verified the guest's identity in person (assumption)."""
-    res = database.reservation_by_enrollment_code(body.enrollment_code)
+    if body.reservation_id:
+        res = database.get_reservation(body.reservation_id)
+    else:
+        res = database.reservation_by_enrollment_code(body.enrollment_code or "")
     if not database.reservation_is_active(res):
         raise HTTPException(404, "invalid_or_used_enrollment_code")
     enrollment_id, options = auth.registration_options(res["id"])
@@ -343,6 +356,32 @@ def checkin_verify(body: EnrollFinishIn):
         raise HTTPException(400, e.code)
     database.audit(rid, "enroll_passkey", "success")
     return {"status": "enrolled", "reservation_id": rid, "room": database.get_reservation(rid)["room"]}
+
+
+@app.get("/api/checkin/rooms", dependencies=[Depends(require_staff)])
+def checkin_rooms():
+    """Room grid for the front desk: floors 1-4 x 10 rooms, free or occupied, which credentials exist."""
+    return {"floors": config.HOTEL_FLOORS, "rooms_per_floor": config.ROOMS_PER_FLOOR,
+            "rooms": database.room_overview(config.hotel_rooms())}
+
+
+@app.post("/api/checkin/room", dependencies=[Depends(require_staff)])
+def checkin_room(body: RoomCheckinIn):
+    """Check a guest into a room picked in the grid (identity verified in person, as at any desk).
+    A free room gets a new synthetic reservation from now until check-out day at 11:00; an occupied room
+    returns its current reservation, so staff can add a passkey or re-issue the recovery card."""
+    if body.room not in config.hotel_rooms():
+        raise HTTPException(404, "unknown_room")
+    res = database.active_reservation_for_room(body.room)
+    created = res is None
+    if created:
+        now = database.utcnow()
+        check_out = (now + timedelta(days=body.nights)).replace(hour=11, minute=0, second=0, microsecond=0)
+        rid = f"RES-{body.room}-{secrets.token_hex(2).upper()}"
+        database.add_reservation(rid, body.room, now - timedelta(minutes=1), check_out)
+        database.audit(rid, "checkin_room", "created")
+        res = database.get_reservation(rid)
+    return {"reservation_id": res["id"], "room": res["room"], "check_out": res["check_out"], "created": created}
 
 
 @app.post("/api/checkin/recovery", dependencies=[Depends(require_staff)])
@@ -405,14 +444,14 @@ async def transcribe(request: Request):
 
 @app.get("/")
 def index():
-    return FileResponse(config.FRONTEND_DIR / "index.html")
+    return FileResponse(config.FRONTEND / "index.html")
 
 
 @app.get("/checkin")
 def checkin_page():
-    return FileResponse(config.FRONTEND_DIR / "checkin.html")
+    return FileResponse(config.FRONTEND / "checkin.html")
 
 
 config.AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/audio", StaticFiles(directory=config.AUDIO_DIR), name="audio")
-app.mount("/static", StaticFiles(directory=config.FRONTEND_DIR), name="static")
+app.mount("/static", StaticFiles(directory=config.FRONTEND), name="static")

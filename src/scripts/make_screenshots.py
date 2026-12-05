@@ -1,13 +1,13 @@
 """Take the frontend screenshots used in CatLovers_Report.tex (re-run whenever the UI changes).
 
     pip install playwright            # uses the installed Google Chrome, no browser download
-    python report/make_screenshots.py                     # frontend_yitian, real Apertus replies via the API
-    python report/make_screenshots.py --frontend frontend
-    python report/make_screenshots.py --rules-only        # no model: fixed texts (for a quick layout check)
+    cd src
+    python scripts/make_screenshots.py                    # real Apertus replies via the configured endpoint
+    python scripts/make_screenshots.py --rules-only       # no model: fixed texts (for a quick layout check)
 
-Starts the app on a temporary database (synthetic seed data; data/hotel.db is not touched), issues a recovery card
-at the check-in page, then plays one guest conversation: an elderly guest without a smartphone who uses the card.
-Writes PNGs to report/figures/<frontend>/.
+Starts the app on a temporary database (synthetic seed data; data/hotel.db is not touched), checks a guest into
+room 101 at the front desk and issues a recovery card, then plays one guest conversation: an elderly guest without a
+smartphone who uses the card. Writes PNGs to docs/figures/frontend/ (point \figdir in CatLovers_Report.tex there).
 """
 
 import argparse
@@ -21,7 +21,8 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent   # src/
+REPO = ROOT.parent
 GUEST_TEXT = "I'm 84 and I don't have a smartphone. The door won't open."
 PIN = "4827"
 
@@ -39,14 +40,13 @@ def wait_for_server(url: str, timeout: float = 60) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--frontend", default="frontend_yitian")
     p.add_argument("--rules-only", action="store_true")
     p.add_argument("--port", default="8010")
     a = p.parse_args()
-    out = ROOT / "report" / "figures" / a.frontend
+    out = REPO / "docs" / "figures" / "frontend"
     out.mkdir(parents=True, exist_ok=True)
     base = f"http://localhost:{a.port}"
-    env = os.environ | {"FRONTEND_DIR": a.frontend, "DB_PATH": str(Path(tempfile.mkdtemp()) / "shots.db"),
+    env = os.environ | {"DB_PATH": str(Path(tempfile.mkdtemp()) / "shots.db"), "STAFF_TOKEN": "",
                         "ORIGIN": base, "APERTUS_BACKEND": "api",
                         "ROUTING_MODE": "rules_only" if a.rules_only else "apertus"}
     server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", a.port], cwd=ROOT, env=env)
@@ -63,23 +63,22 @@ def main() -> None:
                 panel = page.locator(".lobby .app")
                 (panel if panel.count() and panel.is_visible() else page).screenshot(path=str(out / name))
 
-            # 1. check-in desk: issue a recovery card
+            # 1. front desk: check a guest into room 101, then issue a recovery card
             page.goto(base + "/checkin")
-            page.fill("#recRes", "RES-1001")
-            page.fill("#recPin", PIN)
-            page.click("#issueCard")
+            page.locator(".room", has_text="101").click()
+            page.click("#checkin")
+            page.locator("#issue").wait_for()
+            page.fill("#pin", PIN)
+            page.click("#issue")
             page.wait_for_function("document.querySelector('#cardCode') && "
                                    "document.querySelector('#cardCode').textContent.trim().length >= 12")
             code = page.inner_text("#cardCode").strip()
-            page.locator("#recoverySection").screenshot(path=str(out / "checkin_card.png"))
+            page.screenshot(path=str(out / "checkin_card.png"))
 
-            # 2. guest at night: landing page (if the UI has one), then the conversation
+            # 2. guest at night: greeting with the quick choices, then the conversation
             page.goto(base + "/?kiosk=1")
             page.wait_for_timeout(800)
-            if page.locator("#enter").count():
-                page.screenshot(path=str(out / "landing.png"))
-                page.click("#enter")
-                page.wait_for_timeout(1500)
+            page.screenshot(path=str(out / "landing.png"))
             page.fill("#text", GUEST_TEXT)
             page.press("#text", "Enter")
             card_button = page.locator("button", has_text="recovery card").first
@@ -97,7 +96,7 @@ def main() -> None:
             page.wait_for_timeout(500)
             shot("receipt.png")
             browser.close()
-        print(f"screenshots written to {out.relative_to(ROOT)}")
+        print(f"screenshots written to {out.relative_to(REPO)}")
     finally:
         server.terminate()
 
