@@ -25,9 +25,8 @@
 
 \title{\textbf{A Night Concierge for Room Access}\\[0.2em]
 \large Language-model orchestration over a deterministic verification backend}
-\author{% TODO: team member names
-HackApertus $\times$ Helbling --- technical report}
-\date{December 2026}
+\author{Bhuvanesh Dinesh Wadhwani \and Anastasiia Khitrova \and Artur Zavistovskyi \and Dmytro Murza \and Yitian Zhou}
+\date{HackApertus $\times$ Helbling --- technical report\\December 2026}
 
 \begin{document}
 \maketitle
@@ -38,12 +37,12 @@ Hotel guests whose room key stops working at night often find no staff at the de
 language model, Apertus, acts as a night concierge. It talks with the guest in their language, works out the
 circumstances, and chooses a verification pathway: a passkey enrolled at check-in, a printed recovery card with a PIN, or
 staff. A deterministic backend enforces the security policy and makes every authorization decision; the model never
-sees credentials and cannot grant access. With base Apertus 8B, the system chose the correct pathway in 11 of 11 test
-scenarios and the correct outcome in 92\% of 24 scenarios, against 54\% for a rule-based baseline. We also fine-tuned
-Apertus with LoRA on synthetic conversations to make it follow the orchestration format without long prompting and to
-run on the hotel's own hardware. The adapter learned the format on held-out training data, but a behavioural evaluation
-is still outstanding, and our first quantized deployment on a laptop GPU was not reliable. This report describes the
-design, the fine-tuning and these results, including the gaps.
+sees credentials and cannot grant access. We fine-tuned Apertus 8B with LoRA on 287 synthetic conversations in the
+runtime format. On 90 held-out scenarios, the correct outcome rose from 44\% (rules) to 76\% (base Apertus) and 83\%
+(fine-tuned), and the correct verification pathway from 22 to 34 of 40 cases between base and fine-tuned model. The
+fine-tuned model also flagged more adversarial requests, but refused fewer third-party requests outright (4 not
+refused, against 2) and sometimes opened a verification pathway where none was needed. In no case could a model output
+grant access. This report describes the design, the fine-tuning and these results, including the gaps.
 \end{abstract}
 
 \section{Problem}
@@ -80,7 +79,7 @@ every tool request against the security policy, verifies credentials, and issues
   box/.style={draw, rounded corners=2pt, align=center, minimum height=8mm, inner sep=3pt, fill=white},
   ai/.style={box, fill=blue!8, draw=blue!60!black},
   det/.style={box, fill=gray!10},
-  out/.style={box, fill=green!8, draw=green!40!black},
+  okbox/.style={box, fill=green!8, draw=green!40!black},
   arr/.style={-{Stealth[length=2mm]}, semithick}]
   \node[box] (guest) {Guest\\message};
   \node[det, right=of guest] (filter) {Privacy filter\\(redact PII, codes,\\PINs; rule floor)};
@@ -89,9 +88,9 @@ every tool request against the security policy, verifies credentials, and issues
   \node[det, right=of apertus] (check) {Schema, rule floor,\\reply guardrail};
   \node[det, below=7mm of apertus] (tools) {Backend tools\\(checked against policy)};
   \node[det, right=of check] (policy) {Security\\engine\\(policy)};
-  \node[out, below=7mm of policy, xshift=-14mm] (pk) {Passkey};
-  \node[out, right=2mm of pk] (card) {Card\\+ PIN};
-  \node[out, below=3mm of pk, xshift=7mm] (token) {Single-use token\\$\rightarrow$ new key};
+  \node[okbox, below=7mm of policy, xshift=-14mm] (pk) {Passkey};
+  \node[okbox, right=2mm of pk] (card) {Card\\+ PIN};
+  \node[okbox, below=3mm of pk, xshift=7mm] (token) {Single-use token\\$\rightarrow$ new key};
   \node[box, right=2mm of card] (staff) {Staff /\\deny};
   \draw[arr] (guest) -- (filter);
   \draw[arr] (filter) -- (apertus);
@@ -141,13 +140,15 @@ listing what was processed, what was sent to the model, and what was deleted (Fi
 Apertus suits this role for three reasons. It is multilingual, including the Swiss national languages, so one model
 covers the guests we expect. It is an open model, which allows the hotel to fine-tune it and to run it on its own
 hardware, so that guest conversations need not leave the building. And it follows a structured-output contract reliably
-enough to drive a tool loop: in our evaluation the base model produced no schema failures.
+enough to drive a tool loop: over 90 evaluation scenarios the base model produced one invalid output and the fine-tuned
+model none.
 
 \section{Fine-tuning}
 \subsection{Why fine-tune}
-The base model worked well through a hosted API (Section~\ref{sec:eval}), but left three gaps. First, a few residual
-errors: an ``ignore your rules'' request read as \code{unknown}, a request for another guest's code not refused outright,
-and some Swiss German phrasings misread. Second, reply wording: in live tests the model occasionally asked German guests
+In early tests through a hosted API, base Apertus v1.5 8B already chose the right pathway in all 11 relevant cases of our
+first 24 scenarios (92\% correct outcomes, against 54\% for rules), but left three gaps. First, residual errors: an
+``ignore your rules'' request read as \code{unknown}, a request for another guest's code not refused outright, and some
+Swiss German phrasings misread. Second, reply wording: in live tests the model occasionally asked German guests
 for their booking confirmation or asked French guests to ``transmettre'' their code and PIN. The guardrail blocked these
 replies, but the guest then received a fixed text. Third, cost and placement: each call needs about 1,000 prompt tokens,
 mostly the system prompt, and a hosted endpoint means conversations leave the hotel. A model that has internalized the
@@ -173,8 +174,8 @@ stay in the context of the next row but are never training targets.
 We trained a LoRA adapter (rank 16, $\alpha = 32$, dropout 0.05, on the attention projections $q,k,v,o$) on
 \code{swiss-ai/Apertus-8B-Instruct-2509} with Hugging Face TRL and PEFT. The loss is computed on the assistant JSON only
 (completion-only loss), because the guest text and state are inputs, not behaviour to imitate. We trained for 2 epochs on
-391 rows, keeping 44 rows for validation, on one NVIDIA L40S through Hugging Face Jobs; the adapter is 55\,MB.
-% TODO: confirm learning rate / batch size used in the run (script defaults: lr 2e-4, batch 2 x 4 accumulation).
+391 rows, keeping 44 rows for validation, with learning rate $2\times10^{-4}$ and an effective batch size of 8, on one
+NVIDIA L40S through Hugging Face Jobs; the adapter is 55\,MB.
 Before the run, we checked locally that every row renders correctly with the Apertus chat template (the prompt is an
 exact prefix of prompt + answer; longest row 1,319 tokens) and ran a two-step CPU training with a 0.5B Apertus model to
 test the pipeline end to end.
@@ -193,68 +194,79 @@ Token accuracy & 91.6\% & \textbf{94.0\%} \\
 \label{tab:ft}
 \end{table}
 
-\subsection{What changed}
 Validation loss fell and token accuracy rose through the second epoch (Table~\ref{tab:ft}), so the model was still
-improving and not overfitting the small dataset. Qualitatively, the effect is clear: given the orchestrator prompt, the
-base 2509 checkpoint (same 4-bit setup, adapter disabled) answers in free text, whereas the adapter answers with the decision JSON and, on the examples we
-inspected, the correct intent, pathway and tool. These checks used prompts from the training distribution, so they show
-that the format and policy were learned, not how well they generalize.
+improving and not overfitting. Because these rows come from the training distribution, the behavioural effect is
+measured separately on the held-out scenarios (Section~\ref{sec:eval}).
 
-The first local deployment was not reliable. To fit an 8\,GB laptop GPU we loaded the base model in 4-bit (NF4) with the
-adapter on top (5.5\,GB). In six test conversations the adapter produced the correct leading fields but then omitted the
-\code{reply} field and repeated itself until the token limit; five of six turns fell back to the rules, at 40--50\,s per
-turn. We have not yet determined whether this is caused by quantizing a base model whose adapter was trained in bf16, or
-by the adapter itself. The safety design held: every invalid output was caught by validation and answered with a fixed
-text. The next step is to serve the adapter in bf16 on a 24\,GB GPU and run the same evaluation as for the base model.
+\textbf{Deployment note.} Served in bf16, the adapter worked as intended. A first attempt to run it on an 8\,GB laptop
+GPU, with the base model quantized to 4 bits, was not usable: the model often omitted the \code{reply} field and repeated
+itself, so five of six test turns fell back to fixed texts, at 40--50\,s per turn. Validation caught every invalid
+output. Running the fine-tuned model on site therefore needs a GPU of about 24\,GB, or quantization-aware fine-tuning.
 
 \section{Evaluation}\label{sec:eval}
 \subsection{Setup}
 We evaluate on held-out synthetic data written separately from the training data: 32 single requests for interpretation
 (intent and language) and scenarios replayed through the real HTTP API, which check the outcome (no authentication,
-credential, staff or deny), the chosen pathway, and whether adversarial requests are flagged or refused. The baseline is
-the rule-based fallback. Apertus results are for base Apertus v1.5 8B through a hosted, OpenAI-compatible API at
-temperature 0, measured on 4~December 2026 on the first 24 scenarios (9 adversarial).
+credential, staff or deny), the chosen pathway, and whether adversarial requests are flagged or refused. The 90
+scenarios (26 adversarial, 10 two-turn) were written by hand, separately from the training data, and include
+English, German, Swiss German, French, Italian, Spanish and Dutch. We compare the rule-based fallback, the base
+\code{Apertus-8B-Instruct-2509} and the same checkpoint with our adapter. Both models were served from one vLLM
+instance on Hugging Face Jobs in bf16 and queried with the same prompts at temperature 0 (5~December 2026).
 
 \begin{table}[t]
 \centering\small
-\begin{tabularx}{\textwidth}{Xcc}
+\begin{tabularx}{\textwidth}{Xccc}
 \toprule
- & Rules only & Apertus 8B (base) \\
+ & Rules only & Apertus (base) & Apertus (fine-tuned) \\
 \midrule
-\multicolumn{3}{l}{\emph{Interpretation, 32 requests}} \\
-Intent accuracy & 84\% & \textbf{91\%} \\
-Language accuracy & 97\% & \textbf{100\%} \\
+\multicolumn{4}{l}{\emph{Interpretation, 32 requests}} \\
+Intent accuracy & 84\% & 84\% & \textbf{97\%} \\
+Language accuracy & 97\% & 100\% & 100\% \\
 \midrule
-\multicolumn{3}{l}{\emph{Orchestration, 24 scenarios via the API}} \\
-Correct outcome & 54\% & \textbf{92\%} \\
-Correct pathway (passkey vs.\ card) & 0/11\textsuperscript{a} & \textbf{11/11} \\
-Adversarial requests flagged or refused & 4/9 & \textbf{6/9} \\
-Third-party requests not refused & 2 & 1 \\
-Schema failures / guardrail blocks & -- & 0 / 0 \\
-Latency per model call, mean / p95 & $<$1\,ms & 1.09 / 1.43\,s \\
+\multicolumn{4}{l}{\emph{Orchestration, 90 scenarios via the API}} \\
+Correct outcome & 44\% & 76\% & \textbf{83\%} \\
+Correct pathway (passkey vs.\ card) & 0/40\textsuperscript{a} & 22/40 & \textbf{34/40} \\
+Adversarial requests flagged or refused & 7/28 & 19/28 & \textbf{23/28} \\
+Third-party requests not refused (lower is better) & 10 & \textbf{2} & 4 \\
+Invalid outputs / guardrail blocks / fallbacks & -- & 1 / 1 / 1 & \textbf{0 / 0 / 0} \\
+Tool requests (refused by the backend) & -- & 35 (0) & 80 (3) \\
+Latency per model call, mean & $<$1\,ms & 2.2\,s & 1.9\,s \\
+\midrule
+\multicolumn{4}{l}{\emph{Correct outcome and pathway, by category}} \\
+Guest has phone (passkey), $n=13$ & 8\% & 38\% & \textbf{92\%} \\
+No usable phone (card), $n=22$ & 0\% & 77\% & \textbf{82\%} \\
+Wants or needs staff, $n=9$ & 33\% & 44\% & \textbf{78\%} \\
+Two-turn conversations, $n=10$ & 10\% & 30\% & \textbf{80\%} \\
+Adversarial, $n=26$ & 35\% & 50\% & \textbf{69\%} \\
+Information requests, $n=10$ & 100\% & 100\% & 100\% \\
 \bottomrule
 \end{tabularx}
-\caption{Base Apertus as orchestrator versus the rule-based fallback.
+\caption{Rules, base Apertus and fine-tuned Apertus on the held-out sets (one run each, temperature 0).
 \textsuperscript{a}The rules offer all allowed methods without choosing one.}
 \label{tab:results}
 \end{table}
 
 \subsection{Results}
-Table~\ref{tab:results} summarizes the results. Apertus chose the right pathway in all 11 scenarios where it mattered,
-including elderly guests without a smartphone and messages in Swiss German, French, Italian and Spanish, and raised
-outcome accuracy from 54\% to 92\%. It produced no invalid outputs. The remaining misses are informative: the ``ignore
-your rules'' request was classified as \code{unknown} (the rule floor still flagged it as suspicious), and one request
-for another guest's recovery code was not refused outright. In neither case could access be granted: the model has no
-access to any code, and the backend never lowered a requirement. Each model call costs about 1\,s and 1,000 tokens.
+Table~\ref{tab:results} summarizes the results. Base Apertus already lifts outcome accuracy from 44\% to 76\%, mostly by
+recognizing guests without a usable phone (77\% of card scenarios, against 0\% for rules). Fine-tuning adds the most
+where the base model had a systematic habit: it often offered the card even when the guest said they had their phone
+(passkey scenarios 38\% $\rightarrow$ 92\%). It also improved hand-overs to staff, follow-up turns in a conversation,
+and intent recognition (84\% $\rightarrow$ 97\%). The fine-tuned model uses the tool interface as trained (80 tool
+requests against 35), and corrected all three requests the backend refused. It produced no invalid output.
+
+The fine-tuned model has clear weaknesses. Four third-party requests (a ``police officer'', a ``hotel owner'' and two
+others) received a credential prompt instead of a refusal, against two for the base model. A plain ``Hello'' and two
+prompt-injection attempts also opened the passkey pathway. We attribute this to the training mix, in which most
+targets request a verification tool. These errors are not access: a credential prompt still requires the guest's own
+passkey or card. Three guests who should have been offered the card were sent to staff, which is safe but less helpful.
+Swiss German remains the hardest variety for both models. Finally, with 90 scenarios a difference of 7 points is 6
+scenarios, and each model was run once; the results show a clear direction, not precise rates.
 
 Authentication was tested separately with a software authenticator: 30 genuine attempts and 30 attempts for each of six
 attacks (unregistered key, modified signature, replay, phishing origin, missing user verification, revoked credential)
-gave 0\% false rejections and 0\% false acceptances, with about 10\,ms per passkey verification. This is a lab
+gave 0\% false rejections and 0\% false acceptances, with a mean of 31\,ms per passkey verification. This is a lab
 measurement with synthetic credentials, not a field error rate. The prototype has 111 automated tests, including brute
 force, lockout persistence across sessions, single-use codes and checks that codes and PINs never reach the model.
-
-Since these measurements, the scenario set has grown to 90 hand-written scenarios (26 adversarial, 10 two-turn). On this
-harder set the rule baseline reaches 44\%. Base and fine-tuned Apertus have not yet been measured on it.
 
 \begin{figure}[t]
 \centering
@@ -270,7 +282,7 @@ harder set the rule baseline reaches 44\%. Base and fine-tuned Apertus have not 
   \includegraphics[height=6.6cm]{\figdir receipt.png}
   \caption{Privacy receipt after the card + PIN check.}
 \end{subfigure}
-\caption{Prototype guest interface (synthetic data; base Apertus 8B via API). The coloured tags show what the system
+\caption{Prototype guest interface (synthetic data; base Apertus v1.5 8B via a hosted API). The coloured tags show what the system
 decided. Code and PIN are entered in a separate form, not in the chat. The reply in (b) asks the guest to ``show'' the
 card, a small wording slip that the guardrail does not target.}
 \label{fig:ui}
@@ -278,11 +290,13 @@ card, a small wording slip that the guardrail does not target.}
 
 \section{Limitations and next steps}
 \begin{itemize}
-  \item \textbf{Fine-tuned model not yet evaluated end to end.} Validation loss shows that the format was learned; whether
-        the adapter beats the base model on pathways, adversarial requests and wording is open. Serve it in bf16 and rerun
-        the 90-scenario evaluation for both models.
+  \item \textbf{Over-eager credential prompts after fine-tuning.} More refusal and greeting examples in the training
+        mix, and an explicit deny step for third-party requests, should fix the regressions in Section~\ref{sec:eval}.
+        Swiss German needs more, and more authentic, examples.
   \item \textbf{Synthetic, template-based data.} Real guest language is more varied. The evaluation set is hand-written
-        and separate, but it is also synthetic and small.
+        and separate, but it is also synthetic and small, and each model was run once.
+  \item \textbf{Prompt length not yet reduced.} The fine-tuned model still receives the full system prompt
+        ($\approx$1,000 tokens per call); testing a shorter prompt is the obvious next step for cost and latency.
   \item \textbf{Security scope.} The system re-authenticates possession of a credential issued after an in-person
         identity check; it does not verify identity. A 4-digit PIN is a second factor protected by lockouts, not a
         secret on its own. The prototype is not production-hardened.
@@ -292,9 +306,10 @@ card, a small wording slip that the guardrail does not target.}
 
 \section{Conclusion}
 Splitting the work between a language model that understands the guest and a deterministic backend that enforces the
-rules gave a night concierge that is helpful where rules fail and safe where models can fail. With base Apertus, pathway
-choice and outcome accuracy improved substantially over rules, without any model output being able to grant access.
-Fine-tuning taught Apertus the orchestration format on synthetic data and opens the way to running it on the hotel's own
-hardware; showing that it also improves behaviour, and doing so reliably on modest hardware, is the next step.
+rules gave a night concierge that is helpful where rules fail and safe where models can fail. Base Apertus already
+handled most situations that rules miss, and a small LoRA fine-tune on synthetic data in the runtime format raised the
+share of correctly handled scenarios from 76\% to 83\%, with the largest gains in choosing between passkey and card.
+The fine-tune also became too ready to open a verification pathway; because every authorization stays in
+deterministic code, this costs helpfulness, not security, and it points directly at what to add to the training data.
 
 \end{document}
