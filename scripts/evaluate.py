@@ -187,12 +187,16 @@ def _args(flag: str) -> list[str]:
 def main_():
     examples = [json.loads(l) for l in EVAL_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
     scenarios = [json.loads(l) for l in SCENARIO_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if _args("--base-url") or _args("--model"):
+        config.APERTUS_BACKEND = "api"   # compare served models; without these flags the local weights/ adapter runs
     if _args("--base-url"):
         os.environ["APERTUS_BASE_URL"] = _args("--base-url")[0]
     runs = [("rules_only", None)]
     if "--rules-only" not in sys.argv:
         config.ROUTING_MODE = "apertus"
-        if router.llm_available():
+        if router.llm_available() and config.APERTUS_BACKEND == "local":
+            runs += [("apertus", "fine-tuned, local")]
+        elif router.llm_available():
             runs += [("apertus", m) for m in (_args("--model") or [os.getenv("APERTUS_MODEL") or "8b"])]
         else:
             print("> No Apertus API key configured: only rules_only is measured.\n")

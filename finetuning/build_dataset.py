@@ -162,7 +162,12 @@ def row_chars(row: dict) -> int:
 
 def main() -> None:
     examples = build()
-    rows = [row for ex in examples for row in prompt_completion(ex["messages"])]
+    rows, seen = [], set()
+    for row in (row for ex in examples for row in prompt_completion(ex["messages"])):
+        key = json.dumps(row, ensure_ascii=False)
+        if key not in seen:  # identical rows (e.g. a reused opening turn) would only double-weight an example
+            seen.add(key)
+            rows.append(row)
     longest = max(row_chars(r) for r in rows)
     assert longest <= MAX_CHARS, f"a training row has {longest} characters (limit {MAX_CHARS})"
     with OUT.open("w", encoding="utf-8") as f:

@@ -1,8 +1,8 @@
 # Fine-tuning Apertus (ready to run)
 
-**Status:** data (~290 conversations, 435 training rows), dataset build, training script, serving script and
+**Status:** data (~290 conversations, 409 training rows), dataset build, training script, serving script and
 evaluation are ready. Verified locally on 2026-12-04: the training rows render correctly with the
-`Apertus-8B-Instruct-2509` chat template (prompt is an exact prefix of prompt + answer for all 435 rows, longest row
+`Apertus-8B-Instruct-2509` chat template (prompt is an exact prefix of prompt + answer for all rows, longest row
 1,319 tokens), and `train_lora.py` ran end to end on CPU with `Apertus-v1.1-0.5B-Instruct` (2 steps, loss ≈ 1.24, adapter
 saved). The 8B training run on Hugging Face has not been done yet; start with step 1 below.
 
@@ -21,7 +21,7 @@ Base Apertus 8B was measured on 2026-12-04 (main README). Candidates for improve
 - cost / latency: ~1,000 tokens per Apertus call (measured); a fine-tuned model could work with a much shorter prompt.
 
 **The data:** 30 hand-written conversations (`scenarios.jsonl`) plus 257 generated ones (`scenarios_generated.jsonl`,
-from `generate_scenarios.py`): 353 turns, 435 training rows. Final decisions: ~108 passkey, ~157 recovery card,
+from `generate_scenarios.py`): 353 turns, 409 training rows. Final decisions: ~108 passkey, ~157 recovery card,
 ~38 staff hand-offs, ~50 without a tool (information, refusals); languages en 141, de 109 (incl. Swiss German input),
 fr 51, it 39, es 13; 60 adversarial turns. The generated conversations are template-based, so their *wording* is less
 varied than real guests'. That is why the evaluation set (`data/synthetic/eval_scenarios.jsonl`, 90 scenarios) is
@@ -50,7 +50,7 @@ $env:HF_TOKEN = "hf_..."          # the same token; `--secrets HF_TOKEN` passes 
 
 **2. Build the training data** (checked against the runtime schema, guardrail, policy and the evaluation set):
 ```powershell
-python -m finetuning.build_dataset      # expect: wrote 435 training rows (353 turns)
+python -m finetuning.build_dataset      # expect: wrote 409 training rows (353 turns)
 ```
 (`scenarios_generated.jsonl` is already in the repo; re-run `python -m finetuning.generate_scenarios` only after
 changing the generator. A test checks that the file and the generator agree.)
@@ -69,7 +69,7 @@ hf jobs uv run --flavor t4-small --timeout 30m --secrets HF_TOKEN `
 ```
 Follow it with `hf jobs logs <job_id>` (the job ID is printed at start; `hf jobs ls` lists running jobs).
 
-**5. Real run** on one L40S (48 GB): downloading the 16 GB model, 2 epochs over 391 rows (~100 optimizer steps; 44 rows
+**5. Real run** on one L40S (48 GB): downloading the 16 GB model, 2 epochs over 368 rows (~92 optimizer steps; 41 rows
 are held out for an eval loss each epoch), then pushing the adapter (private). Expect roughly 30–50 minutes,
 ≈ $0.90–1.50:
 ```powershell

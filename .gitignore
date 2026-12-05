@@ -26,3 +26,11 @@ finetuning/hf_guide.ipynb
 data/tunnel*.log
 data/tunnel.pid
 data/last_rp_id.txt
+
+# LaTeX build files
+report/*.aux
+report/*.log
+report/*.out
+report/*.synctex.gz
+report/*.fdb_latexmk
+report/*.fls

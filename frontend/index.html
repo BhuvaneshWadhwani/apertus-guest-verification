@@ -140,7 +140,7 @@ function showReceipt(rc) {
   const fmt = v => Array.isArray(v) ? (v.length ? v.map(x => typeof x === "object" ? `${x.data} → ${x.to} (${x.chars} chars)` : x).join("; ") : "none") : v;
   const rows = [["Authentication", rc.authentication_method], ["Processed", rc.information_processed],
                 ["Removed before AI", rc.personal_data_detected_and_removed_before_ai], ["Sent externally", rc.transmitted_externally],
-                ["Retained", rc.retained], ["Deleted now", rc.deleted]];
+                ["AI on this machine", rc.ai_on_this_machine], ["Retained", rc.retained], ["Deleted now", rc.deleted]];
   d.innerHTML = "<h3>Privacy receipt</h3><dl></dl>";
   for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = fmt(v); d.lastChild.append(dt, dd); }
   const note = document.createElement("p"); note.textContent = rc.note; note.style.color = "#667"; d.appendChild(note);

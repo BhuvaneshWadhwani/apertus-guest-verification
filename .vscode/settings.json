@@ -1,0 +1,8 @@
+{
+  // LaTeX Workshop: build report/report.tex with pdflatex (twice, for references); no Perl/latexmk needed
+  "latex-workshop.latex.recipes": [
+    { "name": "pdflatex x2", "tools": ["pdflatex", "pdflatex"] }
+  ],
+  "latex-workshop.latex.recipe.default": "first",
+  "latex-workshop.view.pdf.viewer": "tab"
+}

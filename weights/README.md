@@ -2,6 +2,10 @@
 
 `apertus-concierge-lora/` is the trained LoRA adapter for the night-concierge model. You don't need to retrain to use it.
 
+**The app uses it automatically** (`APERTUS_BACKEND=local`, the default; `app/local_model.py`): `uvicorn app.main:app`
+loads the base model + this adapter on the local GPU, in 4-bit on GPUs under 20 GB (e.g. an 8 GB laptop GPU), so the
+hardware note below applies only to bf16 / vLLM serving.
+
 | | |
 |---|---|
 | Base model | `swiss-ai/Apertus-8B-Instruct-2509` (downloaded automatically at load time) |
