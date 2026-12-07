@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Architects+Daughter&family=Kalam:wght@400;700&display=block">
+<style>html,body{margin:0;background:#fff}svg{display:block}</style>
+<script src="rough.js"></script><script src="figlib.js"></script></head>
+<body><svg id="s" width="1600" height="950" viewBox="0 0 1600 950"></svg>
+<script>
+document.fonts.load("24px 'Architects Daughter'").then(() => document.fonts.load("700 30px 'Kalam'")).then(() => {
+init('s');
+title(40, 62, 'How the night concierge handles a guest');
+
+// guest
+box(30, 150, 220, 190, { seed: 11 });
+head(140, 200, 'Guest');
+text(140, 240, ['types or speaks;', 'DE, Swiss German,', 'FR, IT, EN, ...'], { size: 21 });
+
+// privacy filter
+box(290, 150, 240, 190, { seed: 12 });
+head(410, 200, 'Privacy filter');
+text(410, 240, ['redacts names,', 'codes and PINs;', 'rule floor'], { size: 21 });
+
+// Apertus orchestrator
+box(570, 110, 340, 270, { fill: '#ffd8a8', fillStyle: 'hachure', seed: 25 });
+text(740, 150, 'A P E R T U S', { size: 22, font: "Georgia, serif", color: INK });
+head(740, 190, 'Orchestrator', { size: 30 });
+text(740, 228, ['Apertus-8B + LoRA,', 'fine-tuned by us:', 'intent, language, risk,', 'circumstances, reply'], { size: 21 });
+text(740, 355, 'one call, about 2 s', { size: 21, color: BLUE });
+
+// backend tools loop
+box(600, 480, 280, 120, { seed: 14 });
+head(740, 525, 'Backend tools');
+text(740, 562, ['reservation, passkey,', 'card, status, staff'], { size: 20 });
+curve(650, 380, 610, 430, 650, 480);
+curve(830, 480, 870, 430, 830, 380);
+text(600, 430, ['tool request', '(at most 3 per turn)'], { size: 19, color: BLUE, anchor: 'end' });
+text(880, 430, ['result or', 'refusal'], { size: 19, color: BLUE, anchor: 'start' });
+
+// checks
+box(950, 150, 250, 190, { fill: '#a5d8ff', fillStyle: 'hachure', seed: 16 });
+head(1075, 200, 'Checks');
+text(1075, 240, ['valid JSON?', 'rule floor', 'reply guardrail'], { size: 21 });
+
+// security engine
+box(1240, 150, 330, 190, { seed: 17 });
+head(1405, 200, 'Security engine');
+text(1405, 240, ['policy decides what', 'is required; only code', 'verifies credentials'], { size: 21 });
+
+arrow(250, 245, 290, 245);
+arrow(530, 245, 570, 245);
+arrow(910, 245, 950, 245);
+arrow(1200, 245, 1240, 245);
+
+// outcomes
+box(960, 470, 190, 120, { fill: '#b2f2bb', fillStyle: 'hachure', seed: 31 });
+head(1055, 515, 'Passkey');
+text(1055, 552, 'main path', { size: 20 });
+box(1170, 470, 190, 120, { fill: '#fff3bf', seed: 32 });
+head(1265, 515, 'Card + PIN');
+text(1265, 552, 'no smartphone', { size: 20 });
+box(1380, 470, 190, 120, { seed: 33 });
+head(1475, 515, 'Staff / deny');
+text(1475, 552, 'last resort', { size: 20 });
+arrow(1330, 340, 1070, 470);
+arrow(1405, 340, 1265, 470);
+arrow(1480, 340, 1475, 470);
+
+// token
+box(1010, 660, 300, 90, { fill: '#b2f2bb', fillStyle: 'solid', seed: 34 });
+head(1160, 702, 'Single-use token');
+text(1160, 734, 'the door gets a new key', { size: 20 });
+arrow(1055, 590, 1110, 660);
+arrow(1265, 590, 1210, 660);
+
+// fallback note
+text(1060, 375, 'invalid output: rules + fixed texts', { size: 19, color: RED });
+
+// credentials bypass the model
+curve(140, 340, 330, 760, 1010, 705);
+text(600, 770, ['Passkey, card code and PIN go to their own', 'endpoints, never through the model'], { size: 21, color: BLUE });
+
+// takeaway
+box(330, 860, 940, 70, { fill: '#f1f3f5', seed: 19 });
+text(800, 905, 'Apertus decides what to ask. Only a verified credential opens the door.',
+  { font: "'Kalam', cursive", size: 27, color: BLUE });
+done();
+});
+</script></body></html>

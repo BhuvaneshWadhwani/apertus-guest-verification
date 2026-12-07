@@ -31,6 +31,10 @@ build/
 .vscode/*
 !.vscode/settings.json
 
+# Old copies from before the move to src/ (data/ holds a secret): never commit
+/data/
+/finetuning/
+
 # Runtime data (synthetic, regenerated on start)
 src/data/*.db
 # server-side pepper for recovery codes / PINs (generated if AUTH_SECRET is unset)
@@ -49,11 +53,6 @@ src/finetuning/outputs/
 src/finetuning/train.jsonl
 src/finetuning/hf_guide.ipynb
 
-# LaTeX build files (CatLovers_Report.tex)
-*.aux
+# Logs (the training log is kept)
 *.log
 !docs/training_logs/*.log
-*.out
-*.synctex.gz
-*.fdb_latexmk
-*.fls

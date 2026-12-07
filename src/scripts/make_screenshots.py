@@ -1,4 +1,4 @@
-"""Take the frontend screenshots used in CatLovers_Report.tex (re-run whenever the UI changes).
+"""Take the frontend screenshots used in technical_report.md (re-run whenever the UI changes).
 
     pip install playwright            # uses the installed Google Chrome, no browser download
     cd src
@@ -7,7 +7,7 @@
 
 Starts the app on a temporary database (synthetic seed data; data/hotel.db is not touched), checks a guest into
 room 101 at the front desk and issues a recovery card, then plays one guest conversation: an elderly guest without a
-smartphone who uses the card. Writes PNGs to docs/figures/frontend/ (point \figdir in CatLovers_Report.tex there).
+smartphone who uses the card. Writes PNGs to docs/figures/<frontend>/.
 """
 
 import argparse

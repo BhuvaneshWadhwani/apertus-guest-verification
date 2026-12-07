@@ -63,8 +63,8 @@ Our additions to the template layout:
 
 | Path | What it is |
 | --- | --- |
-| `CatLovers_Report.pdf`, `CatLovers_Report.tex` | Technical report (PDF for submission, LaTeX source) |
-| `docs/` | `implementation_notes.md`, report figures, evaluation results, training logs |
+| `CatLovers_Report.pdf` | Technical report as PDF, built from `technical_report.md` with `src/scripts/export_report_pdf.py` |
+| `docs/` | `implementation_notes.md`, report figures, evaluation results, training logs, pitch page (`docs/presentation/`, served at `/show/`) |
 | `src/app/` | Backend: FastAPI endpoints, Apertus orchestrator, policy engine, passkey and recovery-card checks |
 | `src/frontend/` | Guest page (chat, voice, passkey and card forms) and front desk with the room grid |
 | `src/data/synthetic/` | Synthetic reservations and held-out evaluation sets |

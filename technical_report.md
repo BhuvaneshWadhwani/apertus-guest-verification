@@ -60,26 +60,9 @@ guest turn and returns a single JSON object containing the intent, language, ris
 redacts personal data before any text reaches the model, validates the output, checks each tool request against the
 security policy, verifies credentials and issues single-use tokens.
 
-```mermaid
-flowchart LR
-    G[Guest message] --> F["Privacy filter<br/>(redact PII, codes, PINs; rule floor)"]
-    F --> A["Apertus orchestrator<br/>intent · language · risk<br/>circumstances · plan<br/>tool request · reply"]
-    A -- request --> T["Backend tools<br/>(checked against policy)"]
-    T -- result / refusal --> A
-    A --> C["Schema, rule floor,<br/>reply guardrail"]
-    C --> P["Security engine<br/>(policy)"]
-    P --> PK[Passkey]
-    P --> CARD[Card + PIN]
-    P --> S[Staff / deny]
-    PK --> TOK["Single-use token → new key"]
-    CARD --> TOK
-    classDef ai fill:#e6ecfa,stroke:#1f3d99
-    classDef ok fill:#e6f5e6,stroke:#2d662d
-    class A ai
-    class PK,CARD,TOK ok
-```
+![System architecture](docs/figures/fig_system.png)
 
-*Figure 1. System architecture. Blue: language model; grey: deterministic components. Apertus selects the pathway and
+*Figure 1. System architecture. Orange: Apertus; blue hatching: output checks; all other boxes are deterministic code. Apertus selects the pathway and
 formulates the reply; the security engine determines what is required, and only a verified credential results in a
 token. Credentials are submitted to dedicated endpoints and never pass through the model.*
 
