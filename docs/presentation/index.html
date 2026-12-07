@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CatLovers · pitch</title>
+<!--
+  Pitch page: start screen -> the live chat -> slides. Layout copied from Alpine Descent's show.html
+  (github.com/KTFish/alpine-descent, Apache-2.0); their intro film is left out.
+  Served by the app at http://localhost:8000/show/ (src/app/main.py), so "Slides" sits in the chat's own header.
+  Opened from disk (file://) it still works: the chat loads from APP_URL and "Slides" floats top right.
+
+  Space or click: start (full screen) · in the chat, "Slides" (top right) opens the deck.
+  Slides: ← → Space PageUp/PageDown or click to step (a story slide steps through itself first; left quarter = back),
+  Home/End, F full screen, C, Esc or "✕ Chat" to go back.
+
+  REUSE AS A TEMPLATE
+  1. Set APP_URL, HEADER (where the Slides button goes in your app) and BRAND in the script below.
+  2. Edit the <section class="slide"> elements: a plain slide is an <h2> plus a <ul>.
+  3. A story slide is <section class="slide frame" data-src="stories/<name>.html">: copy a stories/*.html file
+     and change its data (nodes, edges, steps, focus); stories/story.js and story.css are the shared engine.
+-->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kalam:wght@700&family=Inter:wght@300;400;600;700&display=swap">
+<style>
+  :root {
+    --f-head:Kalam,Georgia,cursive; --f-bold:Inter,"Helvetica Neue",Arial,sans-serif;
+    --red:#C92A2A; --ink:#1F1D1A; --mute:#6b6b6b; --mist:#ECE8DD; --end:#141a2e; /* --end: the chat's background */
+    --ease:cubic-bezier(.23,1,.32,1);
+  }
+  html, body { margin:0; height:100%; overflow:hidden; background:#000; font:15px/1.5 var(--f-bold); font-weight:300; -webkit-font-smoothing:antialiased; }
+  body.app, body.slides { background:var(--end); }
+  b { font-weight:700; }
+
+  /* ---------- the chat, inert under the start screen until Space */
+  #app { position:fixed; inset:0; width:100%; height:100%; border:0; background:var(--end); }
+  body:not(.app):not(.slides) #app { opacity:.35; }
+
+  /* ---------- presenter hint, before the start only */
+  #panel { position:fixed; left:16px; bottom:14px; z-index:5; color:#c9d1dc; background:rgba(10,14,20,.8); border:1px solid #2a3240;
+           border-radius:10px; padding:10px 14px; font:13px/1.5 system-ui,sans-serif; }
+  #panel b { color:#fff; font:inherit; font-weight:600; }
+  #panel .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin:0 6px 0 0; background:#c9a227; }
+  #panel .dot.ok { background:#2fbf71; } #panel .dot.bad { background:#e0533d; }
+  body.app #panel, body.slides #panel { display:none; }
+
+  /* ---------- the Slides button, when the chat header can't take it */
+  #fallbackBtn { position:fixed; top:14px; right:20px; z-index:4; display:none; }
+  body.app.nohdr #fallbackBtn { display:inline-flex; }
+  .pill { display:inline-flex; align-items:center; gap:8px; font:700 12px/16px var(--f-bold); letter-spacing:.2px;
+          background:#fff; color:var(--ink); border:3px solid var(--ink); padding:3px 12px; cursor:pointer; }
+  .pill:hover { background:var(--ink); color:#fff; }
+
+  /* ---------- slides: a 1600x900 stage scaled to the window, over the chat */
+  #deck:focus { outline:none; }
+  #deck { position:fixed; inset:0; z-index:10; background:var(--mist);
+          opacity:0; visibility:hidden; transform:translateY(12px); transition:opacity .35s var(--ease), transform .35s var(--ease), visibility 0s .35s; }
+  body.slides #deck { opacity:1; visibility:visible; transform:none; transition:opacity .35s var(--ease), transform .35s var(--ease); }
+  #closeBtn { position:fixed; top:14px; right:20px; z-index:12; }
+  #stage { position:absolute; left:50%; top:50%; width:1600px; height:900px; transform-origin:center; background:#fff; box-shadow:0 2px 30px rgba(0,0,0,.08); overflow:hidden; cursor:pointer; }
+  .slide { position:absolute; inset:0; padding:92px 120px 90px; box-sizing:border-box; opacity:0; visibility:hidden; transition:opacity .3s ease, visibility 0s .3s; color:var(--ink); }
+  .slide.on { opacity:1; visibility:inherit; transition:opacity .3s ease; }   /* inherit, not visible: a visible child would catch clicks through the hidden deck */
+  body:not(.slides) #deck { pointer-events:none; }
+  .slide .brand { position:absolute; left:120px; top:40px; display:flex; align-items:center; gap:12px; font:700 15px/1 var(--f-bold); letter-spacing:.3px; }
+  .slide .brand i { width:22px; height:22px; background:var(--red); display:inline-block; }
+  .slide .brand span { color:var(--mute); font-weight:300; }
+  .slide h2 { position:relative; margin:40px 0 44px; padding-left:62px; font:700 58px/1.12 var(--f-head); max-width:1260px; }
+  .slide h2::before { content:""; position:absolute; left:0; top:30px; width:38px; height:7px; background:var(--red); }
+  .slide ul { margin:0; padding:0 0 0 62px; list-style:none; max-width:1300px; }
+  .slide li { position:relative; font-size:30px; line-height:1.38; margin:0 0 22px; padding-left:34px; }
+  .slide li::before { content:""; position:absolute; left:0; top:19px; width:14px; height:4px; background:var(--ink); }
+  .slide .no { position:absolute; right:120px; bottom:40px; font:700 15px/1 var(--f-bold); font-variant-numeric:tabular-nums; color:var(--mute); }
+  /* a slide that is its own page (an interactive story slide): full stage, its own header and footer */
+  .slide.frame { padding:0; }
+  .slide.frame iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#F7F5EF; }
+  #closeBtn { transition:opacity .25s ease; }
+  body.onframe:not(.mouse) #closeBtn { opacity:0; }   /* it would cover the frame's own header: shown when the mouse moves */
+  /* title slide */
+  .slide.title { background:var(--ink); color:#fff; padding-top:250px; }
+  .slide.title .brand span { color:#9a9a9a; }
+  .slide.title h1 { margin:0 0 28px; font:700 104px/1 var(--f-head); }
+  .slide.title p { margin:0; max-width:1100px; font-size:38px; line-height:1.3; color:#d6d6d6; }
+  .slide.title .bar { position:absolute; left:120px; top:200px; width:96px; height:12px; background:var(--red); }
+  .slide.title .no { color:#8a8a8a; }
+  /* live-demo slide */
+  .slide.demo h2 { font-size:96px; padding-left:84px; }
+  .slide.demo h2::before { top:52px; width:52px; height:10px; }
+  .slide.demo .go { margin:30px 0 0 62px; font-size:22px; padding:14px 26px 14px 30px; border-width:4px; }
+</style>
+</head>
+<body>
+<iframe id="app" title="CatLovers night concierge (live)" inert allow="microphone; clipboard-read; clipboard-write; fullscreen"></iframe>
+
+<div id="panel">
+  <div><span class="dot" id="dApp"></span>Chat <span id="sApp">checking…</span></div>
+  <div style="margin-top:5px"><b>Space</b> or click: start (full screen) · <b>F5</b>: start over</div>
+</div>
+
+<button class="pill" id="fallbackBtn" type="button">Slides</button>
+
+<div id="deck" aria-hidden="true" tabindex="-1">
+  <button class="pill" id="closeBtn" type="button">✕ Chat</button>
+  <div id="stage">
+    <section class="slide title">
+      <div class="brand"><i></i>CatLovers <span>· HackApertus × Helbling · room access</span></div>
+      <div class="bar"></div>
+      <h1>A night concierge for room access</h1>
+      <p>Apertus decides what to ask. Only a verified credential opens the door.</p>
+    </section>
+    <section class="slide">
+      <h2>2 a.m. The key card stops working.</h2>
+      <ul><li>Reception is empty: re-encoding the card after an ID check needs a person at the desk</li>
+          <li>Knowing is not proof: name and room number are weak evidence, and asking for them exposes personal data</li>
+          <li>Guests speak freely: “d Tür blinkt rot” · “I’m 84 and I don’t have a smartphone” · “mon téléphone est mort”</li></ul>
+    </section>
+    <section class="slide demo">
+      <h2>Live demo</h2>
+      <ul><li>“I’m 84 and I don’t have a smartphone” · a guest with a phone gets the passkey · a “police officer” asking for room 214</li></ul>
+      <button class="pill go" type="button" data-close>→ Back to the chat</button>
+    </section>
+    <!-- Story slides (stories/*.html): → / ← step through each one first, then move on to the next / previous slide. -->
+    <section class="slide frame" data-src="stories/journey.html" data-title="Guest journey"></section>
+    <section class="slide frame" data-src="stories/credentials.html" data-title="Credential paths"></section>
+    <section class="slide frame" data-src="stories/finetune.html" data-title="Fine-tuning Apertus"></section>
+    <section class="slide frame" data-src="stories/results.html" data-title="Results"></section>
+    <section class="slide">
+      <h2>What it does not do yet</h2>
+      <ul><li>Too eager to verify: 4 third-party requests got a credential prompt instead of a refusal, vs 2 for base</li>
+          <li>Synthetic, one run: 90 scenarios, so 7 points is about 6 scenarios</li>
+          <li>Older checkpoint: we fine-tuned Apertus-8B-Instruct-2509; the live app uses Apertus v1.5</li>
+          <li>Not an ID check: it re-authenticates a credential issued after an in-person check</li></ul>
+    </section>
+    <section class="slide">
+      <h2>Privacy by design</h2>
+      <ul><li>Every session ends with a receipt: what was processed, sent to the model, kept and deleted</li>
+          <li>Codes and PINs never reach Apertus; the audio is deleted right after transcription</li>
+          <li>Apertus decides what to ask. Only a verified credential opens the door.</li></ul>
+    </section>
+  </div>
+</div>
+
+<script>
+// ---------- config: the only part another project needs to change
+const APP_URL = location.protocol === 'file:' ? 'http://localhost:8000/' : '/';   // the live chat
+const HEADER = 'header nav.links';                                                 // where "Slides" goes in the chat
+const BRAND = 'CatLovers <span>· Night Concierge</span>';
+
+const $ = id => document.getElementById(id);
+const frame = $('app'), deck = $('deck'), stage = $('stage');
+const body = document.body, cls = (c, on) => body.classList.toggle(c, on);
+let state = 'intro', appLoaded = false, appUp = false;
+
+// ---------- presenter status: does the chat answer?
+const dot = (id, ok, text) => { $('d' + id).className = 'dot ' + (ok === null ? '' : ok ? 'ok' : 'bad'); $('s' + id).textContent = text; };
+async function checkApp() {
+  try { await fetch(APP_URL, { mode: 'no-cors', cache: 'no-store' }); appUp = true; } catch { appUp = false; }
+  dot('App', appUp, appUp ? 'ready ✓' : 'not answering (uvicorn app.main:app --port 8000)');
+  if (appUp) loadApp(); else if (state === 'intro') setTimeout(checkApp, 2000);
+}
+checkApp();
+
+// ---------- the chat: inert until it is shown
+function loadApp() { if (!appLoaded) { appLoaded = true; frame.src = APP_URL; } }
+frame.addEventListener('load', () => { addSlidesButton(); hookKeys(); if (state === 'app') focusApp(); });
+function focusApp() {
+  try { frame.contentWindow.focus(); frame.contentDocument.querySelector('textarea, input[type=text]')?.focus(); } catch { frame.focus(); }
+}
+// Our Slides button goes into the chat's own header, next to its other buttons, in its own style (same origin only).
+function addSlidesButton() {
+  let ok = false;
+  try {
+    const d = frame.contentDocument, right = d.querySelector(HEADER);
+    if (right && !d.getElementById('showSlides')) {
+      const b = d.createElement('button');
+      Object.assign(b, { id: 'showSlides', type: 'button', className: 'toggle', textContent: 'Slides', title: 'Show the slides' });
+      b.addEventListener('click', openSlides);
+      right.prepend(b);
+    }
+    ok = !!d.getElementById('showSlides');
+  } catch {}
+  cls('nohdr', !ok);
+}
+// Keys pressed while the chat has focus: only Esc, and only in the slides (so typing is never taken).
+function hookKeys() {
+  try { frame.contentWindow.addEventListener('keydown', e => { if (state === 'slides' && e.key === 'Escape') closeSlides(); }); } catch {}
+}
+
+// ---------- start -> chat (no film: the start screen goes straight to the chat)
+function fullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); }
+function toApp() {
+  if (state === 'app' || state === 'slides') return;
+  loadApp(); state = 'app'; cls('app', true); frame.inert = false;
+  focusApp(); setTimeout(focusApp, 300);
+}
+
+// ---------- slides
+const slides = [...stage.querySelectorAll('.slide')];
+let cur = 0;
+slides.forEach((s, i) => s.classList.contains('frame') || s.insertAdjacentHTML('beforeend',
+  (s.classList.contains('title') ? '' : `<div class="brand"><i></i>${BRAND}</div>`) +
+  `<div class="no">${i + 1} / ${slides.length}</div>`));
+const isFrame = s => !!s?.classList.contains('frame');
+const win = s => s.querySelector('iframe')?.contentWindow;
+function show(i) {
+  const from = cur; cur = Math.max(0, Math.min(slides.length - 1, i));
+  slides.forEach((s, j) => s.classList.toggle('on', j === cur));
+  slides.forEach((s, j) => Math.abs(j - cur) <= 1 && loadFrame(s));
+  const s = slides[cur]; cls('onframe', isFrame(s));
+  if (isFrame(s) && from !== cur) frameGo(s, cur < from ? 'last' : 'first');
+}
+// Frame slides talk by postMessage, so this also works from file:// (their own Back/Next buttons stay clickable).
+function loadFrame(s) {
+  if (!isFrame(s) || s.querySelector('iframe')) return;
+  const f = Object.assign(document.createElement('iframe'), { src: s.dataset.src, title: s.dataset.title || 'Slide', tabIndex: -1 });
+  f.addEventListener('load', () => { if (s.dataset.go) win(s).postMessage({ storyGo: s.dataset.go }, '*'); });
+  s.append(f);
+}
+function frameGo(s, where) { s.dataset.go = where; win(s)?.postMessage({ storyGo: where }, '*'); }   // 'first' | 'last'
+function frameStep(dir) {             // true when the frame slide takes the step; it answers atEdge when it can't
+  const s = slides[cur]; if (!isFrame(s) || !win(s)) return false;
+  win(s).postMessage({ storyKey: dir > 0 ? 'ArrowRight' : 'ArrowLeft' }, '*'); return true;
+}
+addEventListener('message', e => {
+  const d = e.data || {};
+  if (d.atEdge) show(cur + (d.atEdge === 'end' ? 1 : -1));
+  if (d.deckKey) { mouse(); onKey({ key: d.deckKey, preventDefault() {} }); }   // keys pressed inside a story
+});
+let mouseT; function mouse() { cls('mouse', true); clearTimeout(mouseT); mouseT = setTimeout(() => cls('mouse', false), 2000); }
+addEventListener('mousemove', mouse);
+function fit() { const k = Math.min(innerWidth / 1600, innerHeight / 900); stage.style.transform = `translate(-50%, -50%) scale(${k})`; }
+addEventListener('resize', fit); fit(); show(0);
+
+function openSlides() {
+  if (state !== 'app') return;
+  state = 'slides'; cls('app', false); cls('slides', true);
+  deck.setAttribute('aria-hidden', 'false'); frame.inert = true;
+  try { frame.contentDocument.activeElement?.blur(); } catch {}
+  window.focus(); deck.focus({ preventScroll: true }); show(cur);
+}
+function closeSlides() {
+  if (state !== 'slides') return;
+  state = 'app'; cls('slides', false); cls('onframe', false); cls('app', true);
+  deck.setAttribute('aria-hidden', 'true'); frame.inert = false; focusApp();
+}
+$('fallbackBtn').addEventListener('click', openSlides);
+$('closeBtn').addEventListener('click', closeSlides);
+stage.addEventListener('click', e => {
+  if (e.target.closest('[data-close]')) return closeSlides();
+  show(cur + (e.clientX < innerWidth * 0.25 ? -1 : 1));   // click the left quarter to go back
+});
+
+// ---------- keys on this page (and from inside a story)
+function onKey(e) {
+  if (state === 'intro') {
+    if ([' ', 'Enter', 's', 'S'].includes(e.key)) { e.preventDefault(); fullscreen(); toApp(); }
+  } else if (state === 'slides') {
+    if (e.key === 'Escape' || e.key === 'c' || e.key === 'C') { e.preventDefault(); closeSlides(); }   // in fullscreen the browser keeps Esc: use C
+    else if (e.key === 'f' || e.key === 'F') { document.fullscreenElement ? document.exitFullscreen() : fullscreen(); }
+    else if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); frameStep(1) || show(cur + 1); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); frameStep(-1) || show(cur - 1); }
+    else if (e.key === 'Home') show(0); else if (e.key === 'End') show(slides.length - 1);
+  }
+}
+addEventListener('keydown', onKey);
+addEventListener('click', e => { if (state === 'intro' && !e.target.closest('#deck')) { fullscreen(); toApp(); } });
+</script>
+</body>
+</html>

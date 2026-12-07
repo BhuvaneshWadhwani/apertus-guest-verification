@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fine-tuning story</title><link rel="stylesheet" href="story.css"></head>
+<body><script src="story.js"></script><script>
+Story.mount({
+  title: 'Fine-tuning: closing the passkey blind spot',
+  nodes: [
+    { s: 1, x: 30, y: 140, w: 220, h: 180, kind: 'apertus', tag: 'A P E R T U S', title: 'Base 8B', lines: ['often offers the card', 'to guests with a phone'] },
+    { s: 2, x: 300, y: 140, w: 240, h: 180, kind: 'info', title: 'Training data', lines: ['287 conversations', '435 rows, 6 languages', 'built by the app’s code'] },
+    { s: 3, x: 590, y: 140, w: 220, h: 180, kind: 'apertus', tag: 'A P E R T U S', title: 'LoRA r16', lines: ['2 epochs · 9.5 min', 'val loss', '0.294 → 0.215'] },
+    { s: 4, x: 860, y: 140, w: 200, h: 180, title: 'Evaluation', lines: ['90 held-out', 'scenarios, same', 'server, temp. 0'] },
+    { s: 5, x: 1090, y: 140, w: 170, h: 180, kind: 'ok', title: 'Gains', lines: ['passkey', '38 → 92%', 'outcome', '76 → 83%'] },
+    { s: 6, x: 840, y: 430, w: 420, h: 170, kind: 'deny', title: 'Regressions', lines: ['too eager to ask for a passkey:', '“Hello”, 2 injections, fake authority', '4 third-party requests not refused', '(base: 2), still no access granted'] },
+  ],
+  edges: [
+    { s: 2, d: 'M250 230H296' },
+    { s: 3, d: 'M540 230H586' },
+    { s: 4, d: 'M810 230H856' },
+    { s: 5, d: 'M1060 230H1086' },
+    { s: 6, d: 'M960 320L1010 426' },
+  ],
+  notes: [
+    { s: 2, x: 420, y: 372, lines: ['eval texts filtered out', '(similarity ≥ 0.85)'] },
+    { s: 3, x: 700, y: 372, lines: ['loss only on the', 'JSON decision'] },
+    { s: 6, x: 1050, y: 652, lines: ['next: more refusal and greeting examples'], red: true },
+  ],
+  steps: [
+    { k: '1 · Starting point', t: 'Good, with one blind spot',
+      p: 'Base Apertus-8B already beat the rules (76% against 44% correct outcomes), but in passkey scenarios it often offered the recovery card to guests who had their phone with them.',
+      num: '38%', numLabel: 'passkey scenarios right, base model' },
+    { k: '2 · Data', t: 'Built with the app’s own code',
+      p: 'Every example is made by the orchestrator’s own message functions: same system prompt, same redacted history, same backend state. 30 hand-written and 257 generated conversations in six languages; anything too close to an evaluation item was removed.' },
+    { k: '3 · Training', t: 'LoRA on Apertus-8B-Instruct',
+      p: 'Rank 16, alpha 32, on the attention projections, with loss only on the assistant’s JSON. Two epochs, batch 8, learning rate 2×10⁻⁴. Validation loss 0.294 → 0.215, token accuracy 91.6% → 94.0%.',
+      num: '9.5 min', numLabel: 'on one NVIDIA L40S (Hugging Face Jobs)' },
+    { k: '4 · Evaluation', t: 'Like with like',
+      p: 'Base and fine-tuned models were served from the same vLLM instance in bf16, with identical prompts at temperature 0, on 90 held-out scenarios and 32 single requests written separately from the training data.' },
+    { k: '5 · Gains', t: 'The blind spot closed',
+      p: 'Passkey scenarios rose from 38% to 92%, correct outcomes from 76% to 83% and intent accuracy from 84% to 97%. The fine-tuned model made more consistent tool calls and produced no invalid output.',
+      num: '38% → 92%', numLabel: 'passkey scenarios, base vs fine-tuned' },
+    { k: '6 · Regressions', t: 'Too eager to verify',
+      p: 'It started the passkey path for a greeting, two prompt-injection attempts and four third-party requests (base: two). None grants access, since a credential is still required, but it is a usability problem we can fix with more refusal examples.' },
+    { k: 'Summary', t: 'A small adapter, a measured gain',
+      p: 'Fine-tuning on data in the exact runtime format fixed the base model’s main weakness and removed invalid outputs. One run on 90 synthetic scenarios shows a direction, not precise rates, and the regressions say what to add next.' },
+  ],
+  focus: [[140, 240, 1.7], [420, 260, 1.7], [700, 260, 1.7], [960, 230, 1.7], [1175, 230, 1.7], [1050, 520, 1.5], null],
+});
+</script></body></html>

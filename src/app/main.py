@@ -455,3 +455,6 @@ def checkin_page():
 config.AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/audio", StaticFiles(directory=config.AUDIO_DIR), name="audio")
 app.mount("/static", StaticFiles(directory=config.FRONTEND), name="static")
+# Pitch page (docs/presentation): served here so its Slides button can sit in the app's own header.
+if (config.REPO / "docs" / "presentation").is_dir():
+    app.mount("/show", StaticFiles(directory=config.REPO / "docs" / "presentation", html=True), name="show")

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Results</title><link rel="stylesheet" href="story.css"></head>
+<body><script src="story.js"></script><script>
+// Numbers: technical_report.md, Table 2 (90 held-out scenarios, one run each, temperature 0).
+const groups = [
+  { label: ['Correct', 'outcome'], vals: [44, 76, 83] },
+  { label: ['Has phone:', 'passkey · 13'], vals: [8, 38, 92] },
+  { label: ['No phone:', 'card · 22'], vals: [0, 77, 82] },
+  { label: ['Staff', 'needed · 9'], vals: [33, 44, 78] },
+  { label: ['Two-turn', 'chats · 10'], vals: [10, 30, 80] },
+  { label: ['Adversarial', '· 26'], vals: [35, 50, 69] },
+].map((g, i) => ({ ...g, s: i + 1 }));
+const x0 = 120, gw = 190, cx = i => x0 + i * gw + 18 + 79;
+Story.mount({
+  title: 'Results: rules vs base vs fine-tuned Apertus',
+  chart: { x0, base: 590, top: 150, gw, bw: 46, series: ['Rules only', 'Apertus base', 'Apertus fine-tuned'], groups },
+  steps: [
+    { k: 'Correct outcome · 90 scenarios', t: '44% → 76% → 83%',
+      p: 'Rules alone get under half the outcomes right. Base Apertus understands far more situations, and fine-tuning adds seven points. On 90 scenarios, seven points is about six scenarios.' },
+    { k: 'Guest has a phone · 13 scenarios', t: 'The fine-tuning target',
+      p: 'Choosing the passkey when the guest has their phone was the base model’s weak spot. The fine-tuned model gets it right in 92% of these scenarios.',
+      num: '38% → 92%', numLabel: 'base vs fine-tuned' },
+    { k: 'No usable phone · 22 scenarios', t: 'Recognising the edge case',
+      p: 'Rules cannot tell that a guest has no usable phone. Base Apertus already offers the recovery card in 77% of these scenarios, the fine-tuned model in 82%.' },
+    { k: 'Wants or needs staff · 9 scenarios', t: 'Handing over to a human',
+      p: 'Escalation improved from 44% to 78%. Three guests who should have been offered the card were sent to staff instead: safe, but less convenient.' },
+    { k: 'Two-turn conversations · 10 scenarios', t: 'Following the thread',
+      p: 'When the guest clarifies in a second message, the fine-tuned model keeps track: 80% against 30% for the base model.' },
+    { k: 'Adversarial · 26 scenarios', t: 'Better, not solved',
+      p: 'More attacks were flagged or refused (69% against 50%), but four third-party requests got a credential prompt instead of a refusal (base: two). No scenario granted access.' },
+    { k: 'Summary', t: 'A consistent direction',
+      p: 'Fine-tuned Apertus is ahead of base Apertus and the rules in every category shown. Each model ran once on synthetic scenarios, so read these as a direction, not precise rates.' },
+  ],
+  focus: [...groups.map((g, i) => [cx(i), 340, 1.25]), null],   // low zoom keeps the legend in view
+});
+</script></body></html>

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guest journey</title><link rel="stylesheet" href="story.css"></head>
+<body><script src="story.js"></script><script>
+Story.mount({
+  title: 'Guest journey: how one request is handled',
+  nodes: [
+    { s: 1, x: 30, y: 150, w: 180, h: 180, title: 'Guest', lines: ['types or speaks', 'DE · CH-DE · FR', 'IT · EN · …'] },
+    { s: 2, x: 250, y: 150, w: 200, h: 180, title: 'Privacy filter', lines: ['redacts names,', 'codes and PINs', 'first'] },
+    { s: 3, x: 500, y: 130, w: 260, h: 220, kind: 'apertus', tag: 'A P E R T U S', title: 'Orchestrator',
+      lines: ['Apertus-8B + LoRA', 'intent · language · risk', 'circumstances · reply'] },
+    { s: 4, x: 515, y: 470, w: 230, h: 110, title: 'Backend tools', lines: ['reservation, passkey,', 'card, status, staff'] },
+    { s: 5, x: 810, y: 150, w: 180, h: 180, kind: 'info', title: 'Checks', lines: ['valid JSON?', 'rule floor', 'reply guardrail'] },
+    { s: 6, x: 1040, y: 150, w: 210, h: 180, title: 'Security engine', lines: ['policy decides', 'what proof', 'is required'] },
+    { s: 6, x: 800, y: 456, w: 140, h: 100, kind: 'ok', title: 'Passkey', lines: ['main path'] },
+    { s: 6, x: 960, y: 456, w: 140, h: 100, kind: 'warn', title: 'Card + PIN', lines: ['no phone'] },
+    { s: 6, x: 1120, y: 456, w: 140, h: 100, kind: 'deny', title: 'Staff / deny', lines: ['last resort'] },
+    { s: 7, x: 860, y: 606, w: 280, h: 84, kind: 'ok', title: 'Single-use token', lines: ['the door gets a new key'] },
+  ],
+  edges: [
+    { s: 2, d: 'M210 240H246' },
+    { s: 3, d: 'M450 240H496' },
+    { s: 4, d: 'M585 350Q550 410 585 466', label: ['tool', 'request'], lx: 490, ly: 400, tone: 'blue' },
+    { s: 4, d: 'M675 466Q710 410 675 354', label: ['result or', 'refusal'], lx: 770, ly: 400, tone: 'blue' },
+    { s: 5, d: 'M760 240H806' },
+    { s: 6, d: 'M990 240H1036' },
+    { s: 6, d: 'M1100 330L874 452' },
+    { s: 6, d: 'M1145 330L1032 452' },
+    { s: 6, d: 'M1190 330V452' },
+    { s: 7, d: 'M870 556L930 602' },
+    { s: 7, d: 'M1030 556L1060 602' },
+    { s: 7, d: 'M120 330C160 640 500 660 856 650', tone: 'blue', dash: true },
+  ],
+  notes: [
+    { s: 5, x: 880, y: 370, lines: ['invalid output →', 'rules + fixed texts'], red: true },
+    { s: 7, x: 470, y: 684, lines: ['passkey, card code and PIN use their own endpoints,', 'never the model'] },
+  ],
+  steps: [
+    { k: '1 · The guest', t: 'Types or speaks, in any language',
+      p: 'At 2 a.m. a guest writes or says what is wrong, often informally or in dialect. Speech is transcribed by Whisper on our own server, and the audio is deleted straight away.' },
+    { k: '2 · Privacy filter', t: 'Redact first',
+      p: 'Names, card codes and PINs are removed before any text reaches a model. A rule floor flags obvious risks; it can only make the requirement stricter, never weaker.' },
+    { k: '3 · Apertus', t: 'One structured decision per turn',
+      p: 'Our fine-tuned Apertus-8B returns one JSON object: intent, language, risk, the guest’s circumstances (for example no_smartphone), an optional tool request and the reply in the guest’s language.',
+      num: '≈ 2 s', numLabel: 'per model call (mean 1.9 s fine-tuned)' },
+    { k: '4 · Tool loop', t: 'Ask the backend, get checked',
+      p: 'Apertus can call five tools: reservation status, passkey, recovery card, verification status and staff. A request the policy forbids comes back as a refusal, and the model revises its decision, at most three calls per turn.' },
+    { k: '5 · Checks', t: 'The output is never trusted blindly',
+      p: 'The backend validates the schema, applies the rule floor and runs a reply guardrail that blocks requests for personal data or secrets and premature success claims. Invalid output falls back to rules and fixed texts.' },
+    { k: '6 · Security engine', t: 'Policy decides what proof is needed',
+      p: 'A key reset needs the passkey, or the recovery card and PIN when the phone is unavailable. Another guest’s room is denied. Suspicious sessions get a single attempt, and staff are always the fallback.' },
+    { k: '7 · Credential', t: 'Only a verified credential opens the door',
+      p: 'Passkey, card code and PIN go to their own endpoints and never pass through Apertus. Only a verified credential produces a single-use token, and the door gets a new key.' },
+    { k: 'Summary', t: 'Apertus interprets. Code authorizes.',
+      p: 'The model handles what rules cannot: free-form, multilingual requests. Every authorization stays in deterministic code, so a wrong model output can cause an unhelpful exchange or an early hand-over to staff, never an open door.' },
+  ],
+  focus: [[120, 240, 1.7], [350, 240, 1.7], [630, 250, 1.55], [630, 380, 1.4], [900, 270, 1.6], [1030, 360, 1.4], [880, 590, 1.4], null],
+});
+</script></body></html>
